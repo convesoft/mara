@@ -1,0 +1,165 @@
+/// The cycles of acyclic relations, and which relations of a rule program are recursive, on Blood's
+/// `pkg/graph`. The numbers that it gives to components depend on those of the nodes, so no answer here
+/// follows them: every order is that of the edges as the caller gives them.
+namespace engine.cycles
+
+/// More nodes or edges than `pkg/graph` can number, which is 4,294,967,294 of each.
+@derive(Copy, Eq, Show)
+pub struct GraphTooLarge {}
+
+/// How many strongly connected components the graph of `ends` has, and the one of each of its `count` nodes.
+/// Each edge joins two nodes, numbered from 0. Work linear in nodes and edges, without recursion.
+priv fn components(count: u64, ends: [(u64, u64)]) -> (u64, Vec<u64>) fails { GraphTooLarge } {
+    check_width(count, ends.len())?
+    let edges: Vec<(graph.NodeId, graph.NodeId)> = Vec.with_capacity(ends.len())
+    for (from, to) in ends { edges.push((node(from), node(to))) }
+    let made = graph.CsrDiGraph.from_edges(count, edges) catch { _ => fail GraphTooLarge {} }
+    let parts = made.tarjan_scc()
+    let part_of: Vec<u64> = Vec.filled(count, 0)
+    for part in 0..parts.len() {
+        for member in parts.component(part) { part_of[member.index()] = part }
+    }
+    (parts.len(), part_of)
+}
+
+/// Refuses what does not fit the 32 bits of the package's numbers, before any is made.
+priv fn check_width(nodes: u64, edges: u64) fails { GraphTooLarge } {
+    if nodes >= graph.MAX_NODES || edges >= graph.MAX_DIRECTED_EDGES { fail GraphTooLarge {} }
+}
+
+/// The node `at`, below a count that `check_width` passed.
+priv fn node(at: u64) -> graph.NodeId { graph.NodeId.from_u32(at.to_u32()) }
+
+/// One edge of an acyclic relation between two items that exist, each by its index in the snapshot, with
+/// the line of the source's row.
+@derive(Copy, Eq, Show)
+pub struct RelationEdge {
+    pub source: u64
+    pub target: u64
+    pub line: u64
+}
+
+/// An item on a cycle, and the line of its first edge on it.
+@derive(Copy, Eq, Show)
+pub struct CycleItem {
+    pub item: u64
+    pub line: u64
+}
+
+// @mara implements ADR-PORT-GRAPH
+// @mara implements REQ-VALIDITY-COVERS-WHOLE-PROJECT
+// @mara implements REQ-WORK-FOLLOWS-CHANGE
+/// Each cycle of one relation once, in the order of its first edge in `edges`, with every item on it in
+/// the order of the item's first edge on it. Cycles that share an item are one. Counts a check step for
+/// each edge and for each item that has one.
+///
+/// Validation gives the edges in the order of paths and lines, and the relations in that of their names.
+/// It reports a cycle to the project at its first item, and to every item on it at that item's line.
+pub fn relation_cycles(edges: [RelationEdge], mut work: engine.WorkCounts) -> Vec<Vec<CycleItem>> fails { GraphTooLarge } {
+    let nodes: Map<u64, u64> = Map.new()
+    let ends: Vec<(u64, u64)> = Vec.with_capacity(edges.len())
+    for edge in edges {
+        let from = number(mut nodes, edge.source)
+        ends.push((from, number(mut nodes, edge.target)))
+    }
+    let count = nodes.len()
+    let (parts, part_of) = components(count, ends)?
+    work.check_steps += count + edges.len()
+    let cycles: Vec<Vec<CycleItem>> = []
+    // The place in `cycles` of each component that is one, and whether each node is in its cycle.
+    let places: Vec<Option<u64>> = Vec.filled(parts, .None)
+    let reported = Vec.filled(count, false)
+    for i in 0..edges.len() {
+        let (from, to) = ends[i]
+        let part = part_of[from]
+        // An edge within one component is a loop or lies on a cycle through both its ends.
+        if part != part_of[to] { continue }
+        let place = places[part] ?? cycles.len()
+        if place == cycles.len() {
+            places[part] = .Some(place)
+            cycles.push([])
+        }
+        if reported[from] { continue }
+        reported[from] = true
+        cycles[place].push(CycleItem { item: edges[i].source, line: edges[i].line })
+    }
+    cycles
+}
+
+/// The number of `item`, which is the next one at its first use.
+priv fn number(mut nodes: Map<u64, u64>, item: u64) -> u64 {
+    if nodes.lookup(item) is .Some(at) { return at }
+    let at = nodes.len()
+    nodes.insert(item, at)
+    at
+}
+
+/// The message of the `relation-cycle` diagnostics of one cycle with `count` items. `names` are those of its
+/// first items, at least [[engine.names.NAMED]] of them if it has as many, each as messages show it.
+pub fn message(relation: str, names: [str], count: u64) -> str {
+    "the `${engine.names.label(relation)}` links of ${engine.names.list(names, count)} form a cycle, which relation `$relation` forbids"
+}
+
+/// What the rules of a program read: for each rule the relations in its heads and in its body.
+pub struct RuleGraph {
+    /// The number of each relation, by its qualified name.
+    priv nodes: std.BTreeMap<str, u64>
+    /// How many nodes there are: the relations, and one for each rule.
+    priv count: u64
+    priv ends: Vec<(u64, u64)>
+}
+
+pub fn RuleGraph.new() -> RuleGraph { RuleGraph { nodes: std.BTreeMap.new(), count: 0, ends: [] } }
+
+/// Adds a rule or a fact: the relations of its `heads`, and all that its body `reads`, also under a
+/// negation and in an aggregate. Each is the qualified name of a declared relation, as often as written.
+///
+/// A node for the rule stands between them. An edge from every head to every atom would lead to the same
+/// places, but a rule with many of both would have a number of edges quadratic in its text.
+pub fn RuleGraph.rule(mut rules: RuleGraph, heads: [str], reads: [str]) {
+    let rule = rules.count
+    rules.count += 1
+    for head in heads { rules.ends.push((rules.relation(head), rule)) }
+    for read in reads { rules.ends.push((rule, rules.relation(read))) }
+}
+
+priv fn RuleGraph.relation(mut rules: RuleGraph, name: str) -> u64 {
+    if rules.nodes.get_cloned(name) is .Some(at) { return at }
+    let at = rules.count
+    rules.count += 1
+    rules.nodes.insert(name.clone(), at)
+    at
+}
+
+/// Which relations of a program depend on each other.
+pub struct Recursion {
+    priv nodes: std.BTreeMap<str, u64>
+    /// The component of each node.
+    priv part_of: Vec<u64>
+}
+
+// @mara implements ADR-PORT-GRAPH
+// @mara implements ADR-PROGRAM-PROFILE
+/// The recursion of the whole program, once every rule is added.
+pub fn RuleGraph.recursion(move rules: RuleGraph) -> Recursion fails { GraphTooLarge } {
+    let (_, part_of) = components(rules.count, rules.ends)?
+    let RuleGraph { nodes, .. } = rules
+    Recursion { nodes, part_of }
+}
+
+/// How many versions the plan of a rule has, numbered from 0: how many of `atoms`, the relations of its
+/// atoms outside negations and aggregates, depend on `head` and `head` on them. 0 when the rule is not
+/// recursive, or when no rule was added that names `head`.
+pub fn Recursion.versions(recursion: Recursion, head: str, atoms: [str]) -> u64 {
+    let .Some(part) = recursion.part(head) else { return 0 }
+    let versions: u64 = 0
+    for atom in atoms {
+        if recursion.part(atom) == .Some(part) { versions += 1 }
+    }
+    versions
+}
+
+priv fn Recursion.part(recursion: Recursion, name: str) -> Option<u64> {
+    let .Some(at) = recursion.nodes.get_cloned(name) else { return .None }
+    .Some(recursion.part_of[at])
+}

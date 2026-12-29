@@ -1,0 +1,21 @@
+/// How messages name things, as `list` in `crates/mara-engine/src/validation.rs` and `label` in `write.rs`.
+namespace engine.names
+
+/// The most names that a message lists.
+pub const NAMED: u64 = 10
+
+/// The first [[NAMED]] of `count` names, each already as the message shows it, joined by commas, then
+/// `and <N> more` for the rest. `names` holds the first of them, at least those that are listed, so that a
+/// caller makes no others.
+pub fn list(names: [str], count: u64) -> str {
+    let listed = std.text.join(names[..std.num.min(count, NAMED)].to_vec(), ", ")
+    if count > NAMED { listed.push(", and ${count - NAMED} more") }
+    listed
+}
+
+/// The label of the row for the field or relation `name`: `_` as a space, and the first letter a capital.
+pub fn label(name: str) -> str {
+    let bytes = std.bytes.of_str(name.replace("_", " "))
+    if bytes.len() > 0 && bytes[0] >= 'a' && bytes[0] <= 'z' { bytes[0] -= 32 }
+    std.text.from_utf8_lossy(bytes)
+}

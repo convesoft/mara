@@ -1,0 +1,27 @@
+{
+  "format_version": 1,
+  "artifacts": {
+    "test": { "program": "debug" },
+    "release": { "program": "release" },
+    "addon": null,
+    "browser": null
+  },
+  "suites": {
+    "functional": {
+      "needs": ["test"],
+      "filter": "kind(test) & not binary(hosts) & not binary(performance)"
+    },
+    "hosts": {
+      "needs": ["test", "addon", "browser"],
+      "filter": "binary(hosts)"
+    },
+    "performance-debug": {
+      "needs": ["test"],
+      "filter": "binary(performance)"
+    },
+    "performance": {
+      "needs": ["release"],
+      "filter": "binary(performance)"
+    }
+  }
+}

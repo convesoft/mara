@@ -3,9 +3,10 @@
 # output is Blood's own, so `scripts/blood --json test` prints one JSON document.
 #
 # `scripts/blood program debug|release -o OUT [--dev | --release] [--opt LEVEL] [--symbols]
-# [--target TRIPLE]` builds the program with or without the test hooks: Blood makes a static library,
+# [--target TRIPLE] [--json]` builds the program with or without the test hooks: Blood makes a static library,
 # and Clang (BLOOD_CC, or `clang`) links it below blood/mara/host.c. OUT is relative to blood/, as for
-# `blood build`, and changes only when both have succeeded.
+# `blood build`, and changes only when both have succeeded. With `--json`, standard output is the one
+# JSON document in which Blood describes the library.
 #
 # Each checkout has its own store in ${XDG_CACHE_HOME:-~/.cache}/mara-build/blood/, because Blood
 # refuses one inside the checkout. A store remembers the checkout that created it: Blood would read
@@ -33,7 +34,7 @@ for argument; do
 done
 
 # The options of `program`. Others would need the link to agree with them.
-entry='' mode='' out='' options=() link=() strip=("-Wl,-s")
+entry='' mode='' out='' json=() options=() link=() strip=("-Wl,-s")
 if [[ ${1:-} == program ]]; then
     entry=${2:-}
     case $entry in
@@ -54,6 +55,7 @@ if [[ ${1:-} == program ]]; then
             set -- program "${@:4}"
             ;;
         --dev | --release) mode=$2 && set -- program "${@:3}" ;;
+        --json) json=("$2") && set -- program "${@:3}" ;;
         --symbols) options+=("$2") strip=() && set -- program "${@:3}" ;;
         *) fail "program does not take $2" ;;
         esac
@@ -187,7 +189,7 @@ clean() {
 trap clean EXIT
 rm -rf "$parts"
 mkdir -p "$parts"
-step blood --frozen build "mara.$entry" "$mode" "${options[@]}" --emit staticlib \
+step blood "${json[@]}" --frozen build "mara.$entry" "$mode" "${options[@]}" --emit staticlib \
     --emit-header "$parts/mara.h" -o "$parts/mara.a"
 # As Blood links an executable. BLOOD_NO_RELR does not reach this link (ADR-PORT-TARGETS).
 step "${BLOOD_CC:-clang}" "${link[@]}" -O2 -Wall -Wextra -Werror "-I$parts" mara/host.c \
@@ -195,4 +197,4 @@ step "${BLOOD_CC:-clang}" "${link[@]}" -O2 -Wall -Wextra -Werror "-I$parts" mara
     -Wl,-z,now,-z,nopack-relative-relocs,--gc-sections,--as-needed "${strip[@]}" \
     -lm -ldl -lpthread -o "$parts/mara"
 mv -fT "$parts/mara" "$out"
-echo "ok: linked $out"
+if ((!${#json[@]})); then echo "ok: linked $out"; fi

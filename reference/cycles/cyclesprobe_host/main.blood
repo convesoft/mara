@@ -1,0 +1,9 @@
+namespace cyclesprobe_host
+
+pub fn main() -> u8 fails { std.sys.IoError, engine.cycles.GraphTooLarge } {
+    provide { std.sys.Host } {
+        let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+        std.sys.Stdio.write_out(cyclesprobe.run(input)?.view_of())?
+        0
+    }
+}

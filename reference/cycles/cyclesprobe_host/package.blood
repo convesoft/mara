@@ -1,0 +1,7 @@
+/// The native program of `cyclesprobe`: records on stdin.
+Package {
+    name: "cyclesprobe_host"
+    entry: "cyclesprobe_host.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "cyclesprobe", caps: [] }, Dep { name: "engine", caps: [] }]
+}

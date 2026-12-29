@@ -1,0 +1,155 @@
+namespace engine.cycles
+
+/// The edges of `ends`, the first at line 1 and each other a line below.
+priv fn edges(ends: [(u64, u64)]) -> Vec<RelationEdge> {
+    [RelationEdge { source: ends[i].0, target: ends[i].1, line: i + 1 } for i in 0..ends.len()]
+}
+
+/// The cycles of `ends` as items and lines, and the check steps they took.
+priv fn found(ends: [(u64, u64)]) -> (Vec<Vec<(u64, u64)>>, u64) fails { GraphTooLarge } {
+    let work = engine.WorkCounts {}
+    let cycles = relation_cycles(edges(ends), mut work)?
+    assert work == engine.WorkCounts { check_steps: work.check_steps }
+    ([[(on.item, on.line) for on in cycle] for cycle in cycles], work.check_steps)
+}
+
+// finds_strongly_connected_components of crates/mara-engine/src/validation/checks.rs.
+// @mara verifies ADR-PORT-GRAPH
+test "a ring and a loop are cycles, and an item that leads to one is on none" {
+    // 0 → 1 → 2 → 0 is a cycle; 3 → 3 a loop; 4 → 0 enters the cycle.
+    let (cycles, _) = found([(0, 1), (1, 2), (2, 0), (3, 3), (4, 0)])?
+    assert cycles == [[(0u64, 1u64), (1, 2), (2, 3)], [(3, 4)]]
+}
+
+// @mara verifies ADR-PORT-GRAPH
+// @mara verifies REQ-VALIDITY-COVERS-WHOLE-PROJECT
+test "cycles and their items come in the order of the first edge" {
+    // Two rings whose edges alternate, with items numbered against that order.
+    let (cycles, _) = found([(9, 7), (2, 3), (7, 9), (3, 2)])?
+    assert cycles == [[(9u64, 1u64), (7, 3)], [(2, 2), (3, 4)]]
+    // The first ring leads to the second, so its component ends last.
+    let (chained, _) = found([(0, 1), (1, 0), (1, 2), (2, 3), (3, 2)])?
+    assert chained == [[(0u64, 1u64), (1, 2)], [(2, 4), (3, 5)]]
+}
+
+// @mara verifies ADR-PORT-GRAPH
+test "an item is reported at its first edge on the cycle" {
+    // Item 0 leaves the cycle at line 1 and has parallel edges on it at lines 2 and 3.
+    let (cycles, steps) = found([(0, 5), (0, 1), (0, 1), (1, 1), (1, 0)])?
+    assert cycles == [[(0u64, 2u64), (1, 4)]]
+    assert steps == 3 + 5
+}
+
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+test "each edge and each item that has one is a check step" {
+    let (none, no_steps) = found([])?
+    assert none.is_empty() && no_steps == 0
+    // counts_two_steps_per_item_one_per_edge_and_more_for_acyclic_relations: 3 of its 9 steps are the
+    // cycle pass over 1 edge between 2 items.
+    let (one, steps) = found([(0, 1)])?
+    assert one.is_empty() && steps == 3
+    let work = engine.WorkCounts { check_steps: 4, parses: 1 }
+    let _ = relation_cycles(edges([(8, 8)]), mut work)?
+    let _ = relation_cycles(edges([(8, 9), (8, 9)]), mut work)?
+    assert work == engine.WorkCounts { check_steps: 4 + 2 + 4, parses: 1 }
+}
+
+// @mara verifies ADR-PORT-GRAPH
+test "a long chain and a long ring need no deep stack" {
+    let size: u64 = 100000
+    let chain = [(i, i + 1) for i in 0..size]
+    let (none, steps) = found(chain)?
+    assert none.is_empty() && steps == 2 * size + 1
+    chain.push((size, 0))
+    let (ring, _) = found(chain)?
+    assert ring.len() == 1 && ring[0].len() == size + 1 && ring[0][size] == (size, size + 1)
+}
+
+// reports_disallowed_targets_and_each_cycle_once of crates/mara-engine/src/validation/tests.rs: the part
+// about cycles. A → B → C → A and C → C are one cycle. C → NOTE-N leaves it.
+// @mara verifies REQ-VALIDITY-COVERS-WHOLE-PROJECT
+test "a loop on a ring is part of its cycle, whose message names the items" {
+    let at = [(0u64, 1u64, 10u64), (1, 2, 25), (2, 0, 40), (2, 2, 41), (2, 3, 42)]
+    let work = engine.WorkCounts {}
+    let cycles = relation_cycles([RelationEdge { source, target, line } for (source, target, line) in at], mut work)?
+    assert cycles.len() == 1
+    assert [(on.item, on.line) for on in cycles[0]] == [(0u64, 10u64), (1, 25), (2, 40)]
+    let names = ["`REQ-A`", "`REQ-B`", "`REQ-C`"]
+    assert message("refines", names, 3)
+        == "the `Refines` links of `REQ-A`, `REQ-B`, `REQ-C` form a cycle, which relation `refines` forbids"
+}
+
+// The case of a cycle in crates/mara/tests/validation/rows.rs that has more than ten items.
+test "the message of a cycle names ten items and counts the rest" {
+    let names = ["`REQ-$n`" for n in 0..10u64]
+    assert message("depends_on", names, 11)
+        == "the `Depends on` links of ${std.text.join(names, ", ")}, and 1 more form a cycle, which relation `depends_on` forbids"
+}
+
+priv fn fits(nodes: u64, edges: u64) -> bool { (try check_width(nodes, edges)).is_ok() }
+
+// @mara verifies ADR-PORT-GRAPH
+test "a graph wider than 32 bits is refused before it is built" {
+    let most: u64 = 4294967294
+    assert fits(0, 0) && fits(most, most)
+    assert !fits(most + 1, 0) && !fits(0, most + 1)
+    assert !fits(most + 2, 0) && !fits(0, most + 2)
+    assert !fits(std.u64.MAX, std.u64.MAX)
+    assert node(most).index() == most
+}
+
+/// The recursion of `rules`, each its heads and what its body reads, with spaces between the names.
+priv fn recursion(rules: [(str, str)]) -> Recursion fails { GraphTooLarge } {
+    let graph = RuleGraph.new()
+    for (heads, reads) in rules { graph.rule(words(heads), words(reads)) }
+    graph.recursion()?
+}
+
+priv fn words(text: str) -> Vec<str> { if text.is_empty() { [] } else { text.split(" ") } }
+
+// @mara verifies ADR-PORT-GRAPH
+// @mara verifies ADR-PROGRAM-PROFILE
+test "a plan has a version for each atom that is recursive with the head" {
+    // The rules with a plan that admits_everything_the_grammar_names holds, and a fact of each.
+    let rules = [("t", ""), ("t", "t"), ("u", ""), ("u", "u u"), ("w", "v"), ("v", "t"), ("v", "w t")]
+    let made = recursion(rules)?
+    assert made.versions("t", ["t"]) == 1
+    assert made.versions("u", ["u", "u"]) == 2
+    // `v` and `w` read each other, and `t` neither.
+    assert made.versions("v", ["w", "t"]) == 1
+    assert made.versions("v", ["v", "w", "w", "t"]) == 3
+    assert made.versions("w", ["t"]) == 0
+    // The order of the rules numbers the components, and changes no answer.
+    let turned = recursion([rules[rules.len() - 1 - i].clone() for i in 0..rules.len()])?
+    assert turned.versions("t", ["t"]) == 1 && turned.versions("u", ["u", "u"]) == 2
+    assert turned.versions("v", ["w", "t"]) == 1 && turned.versions("w", ["t"]) == 0
+}
+
+// @mara verifies ADR-PROGRAM-PROFILE
+test "a rule that reads only another relation has no version" {
+    let made = recursion([("a", ""), ("r", "a")])?
+    assert made.versions("r", ["a"]) == 0
+    // A relation is always in its own component. `versions` is for rules that were added.
+    assert made.versions("a", ["a"]) == 1
+    // A name that no rule holds is in no component.
+    assert made.versions("missing", ["missing", "a"]) == 0
+    assert made.versions("a", ["missing"]) == 0
+    assert recursion([])?.versions("a", ["a"]) == 0
+}
+
+// @mara verifies ADR-PORT-GRAPH
+test "every head of a rule reads its whole body, and no other head" {
+    let made = recursion([("a b", "c d"), ("c", "a")])?
+    assert made.versions("a", ["c", "d", "b"]) == 1
+    assert made.versions("b", ["c", "a"]) == 0
+    assert made.versions("d", ["c"]) == 0
+}
+
+// @mara verifies ADR-PORT-GRAPH
+test "a long ring of rules needs no deep stack" {
+    let size: u64 = 20000
+    let ring = RuleGraph.new()
+    for i in 0..size { ring.rule(["r$i"], ["r${(i + 1) % size}"]) }
+    let made = ring.recursion()?
+    assert made.versions("r0", ["r${size / 2}", "r${size - 1}", "x"]) == 2
+}
