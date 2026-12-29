@@ -686,6 +686,9 @@ fn git_documents(project: &Project) -> Vec<String> {
             .args(args)
             .current_dir(&project.root)
             .env_clear()
+            // cargo-affected names the file for this test's coverage; without it an instrumented
+            // `mara` writes a profile into the directory it runs in.
+            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", project.dir.path())
             .env("XDG_CONFIG_HOME", project.dir.path())

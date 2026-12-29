@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Puts the Soufflé of the last replayed commit in target/, from the per-user cache if that has it.
+# Every step uses this one. Its patches changed within the range, and the older scripts need another
+# Flex, so the build that belongs to a step would cost a compilation and Ripple's baseline.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+tip=7c965d5bf8e45feaf0cf4d9c22276655f8fb5207
+stamp=target/souffle-2.5/playground
+if [[ -f $stamp && $(<"$stamp") == "$tip" ]]; then exit 0; fi
+mkdir -p target
+work=$(mktemp -d "$PWD/target/souffle.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/target"
+git archive "$tip" souffle | tar -x -C "$work"
+"$work/souffle/cached.sh" native
+printf '%s\n' "$tip" >"$work/target/souffle-2.5/playground"
+rm -rf target/souffle-2.5
+mv "$work/target/souffle-2.5" target/

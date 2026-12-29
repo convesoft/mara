@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# `playground/worktree NUMBER DIR` adds a worktree at the state before a replay step, with a copy of
+# this worktree's builds.
+set -euo pipefail
+[[ $# == 2 ]] || { echo "usage: playground/worktree NUMBER DIR" >&2; exit 2; }
+root=$(git rev-parse --show-toplevel)
+commit=$("$root/playground/step" "$1")
+git worktree add --detach "$2" "$commit^"
+cd "$2"
+playground/copy-builds "$root"
+playground/souffle

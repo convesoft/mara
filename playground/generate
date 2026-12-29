@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Writes the replay to a new branch: `playground/generate BRANCH`.
+
+Takes each commit's tree from the original history and adds the settings to it, so nothing is
+merged and no conflict can arise. Touches neither the index nor the working tree.
+"""
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+BASE = "d6bcf9d27c8455a9e47791a9ac14aa2891c57736"
+TIP = "7c965d5bf8e45feaf0cf4d9c22276655f8fb5207"
+STEPS = 100
+COVERED = "2dc682a92a70ce8f0c30ce862a9c28f7c8fcd0b3"
+SOURCES = ["crates/mara/src", "crates/mara-engine/src"]
+HERE = pathlib.Path(__file__).resolve().parent
+
+CARGO_CONFIG = b"""\
+# LLD starts a thread per core for each of about 20 test programs that Cargo links side by side.
+[target.'cfg(all(target_os = "linux", not(target_family = "wasm")))']
+rustflags = ["-Clink-arg=-Wl,--threads=4"]
+"""
+
+PROFILE = {
+    '[profile.dev.package."*"]': "opt-level = 1",
+    "[profile.dev]": 'debug = "line-tables-only"',
+}
+
+RIPPLE = """
+# Settings of the replay playground, see playground/README.md.
+[workspace.metadata.ripple]
+version = 1
+environment = ["TMPDIR"]
+runtime = ["target/souffle-2.5/souffle"]
+built = ["target/debug/libmara_node.so"]
+
+# No test reads these.
+[[workspace.metadata.ripple.rule]]
+paths = [".agents/**", ".claude/**", ".github/**", ".zban/**", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "dev.toml", "playground/**"]
+filterset = "none()"
+
+# Older tests embed pages of docs/, which Ripple finds by itself. This is not `none()`, because
+# that would silence them.
+[[workspace.metadata.ripple.rule]]
+paths = ["docs/**"]
+filterset = "{docs}"
+
+# A `mara` that a test kills writes no coverage.
+[[workspace.metadata.ripple.rule]]
+paths = ["crates/mara-engine/src/**", "crates/mara/src/**"]
+filterset = "(binary_id(=mara::programs) & test(/^interrupt::/)) | (binary_id(=mara::daemon) & test(/killed|ends_before_it_answers|stale_socket/))"
+"""
+
+HOSTS = """
+# Coverage does not reach the code that Node and the browser run.
+[[workspace.metadata.ripple.rule]]
+paths = [
+    "crates/mara-engine/src/**",
+    "crates/mara/src/**",
+    "crates/mara-node/**",
+    "crates/mara-wasm/**",
+    "crates/mara/tests/hosts/**",
+    "packages/**",
+    "package.json",
+    "pnpm-lock.yaml",
+    "tsconfig.base.json",
+    "souffle/**",
+]
+filterset = "binary_id(=mara::hosts)"
+"""
+
+
+# nextest lists the tests of every program first. This is what Mara's 40bf94cf added.
+LISTED = "crates/mara-engine/tests/diagnostic_memory.rs"
+LISTING = """fn main() {
+    // nextest lists a binary's tests with libtest's `--list --format terse`, and its ignored tests
+    // with `--ignored` added (https://nexte.st/docs/design/custom-test-harnesses/). Any other
+    // arguments run the check, as nextest's `diagnostic_memory --exact --nocapture` and cargo's
+    // plain run do.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.iter().any(|argument| argument == "--list") {
+        if !arguments.iter().any(|argument| argument == "--ignored") {
+            println!("diagnostic_memory: test");
+        }
+        return;
+    }
+"""
+
+
+# Tests start `mara` without an environment, so its coverage would land in the project under test and
+# fail the test. This is what Mara's 2dc682a9 changed.
+TESTS = "crates/mara/tests"
+CLEARED = re.compile(r"^( *)\.env_clear\(\)\n(?!\1// cargo-affected names)", re.MULTILINE)
+FORWARDED = r"""\g<0>\1// cargo-affected names the file for this test's coverage; without it an instrumented
+\1// `mara` writes a profile into the directory it runs in.
+\1.envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
+"""
+DAEMONS = f"{TESTS}/support/daemons.rs"
+STOPPED = [
+    ("use std::fs;\n", "use std::collections::HashMap;\nuse std::fs;\n"),
+    (
+        """\
+    /// Kills those that run with SIGKILL, until none has run for 500 ms, at most for 10 s: a
+    /// `daemon start` that a client of the test launched may show only after a first look.
+""",
+        """\
+    /// Ends those that run, until none has run for 500 ms, at most for 10 s: a `daemon start`
+    /// that a client of the test launched may show only after a first look. Each gets SIGTERM,
+    /// so that an instrumented daemon exits and writes its coverage profile, and SIGKILL when it
+    /// still runs one second later, as a stopped daemon does.
+""",
+    ),
+    (
+        """\
+        let mut quiet_since: Option<Instant> = None;
+""",
+        """\
+        let mut quiet_since: Option<Instant> = None;
+        let mut asked: HashMap<u32, Instant> = HashMap::new();
+""",
+    ),
+    (
+        """\
+                // SAFETY: kill takes no pointer.
+                unsafe { libc::kill(pid.cast_signed(), libc::SIGKILL) };
+""",
+        """\
+                let since = *asked.entry(pid).or_insert(now);
+                let signal = if now - since >= Duration::from_secs(1) {
+                    libc::SIGKILL
+                } else {
+                    libc::SIGTERM
+                };
+                // SAFETY: kill takes no pointer.
+                unsafe { libc::kill(pid.cast_signed(), signal) };
+""",
+    ),
+]
+
+
+def git(*args, data=None, env=None):
+    run = subprocess.run(["git", *args], input=data, capture_output=True, env=env)
+    if run.returncode:
+        sys.exit(f"git {' '.join(args)}: {run.stderr.decode()}")
+    return run.stdout
+
+
+def text(*args, **options):
+    return git(*args, **options).decode().strip()
+
+
+def changes_production_code(commit):
+    file = ""
+    diff = git("show", "--format=", "-U0", commit, "--", *SOURCES).decode(errors="replace")
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            file = line[6:]
+        elif line.startswith("--- ") or line[:1] not in ("+", "-"):
+            continue
+        elif file.endswith(".rs") and not re.search(r"(^|/)tests?(\.rs|/)", file):
+            code = line[1:].strip()
+            if code and not code.startswith("//"):
+                return True
+    return False
+
+
+def manifest(commit, files):
+    lines = git("show", f"{commit}:Cargo.toml").decode()
+    for table, setting in PROFILE.items():
+        if table not in lines.splitlines():
+            lines += f"\n{table}\n{setting}\n"
+        elif f"{table}\n{setting}\n" not in lines:
+            sys.exit(f"{commit}: {table} has other settings")
+    docs = "package(=docs-checks)" if "crates/docs-checks/Cargo.toml" in files else "test(/^$/)"
+    lines += RIPPLE.replace("{docs}", docs)
+    return lines + (HOSTS if "crates/mara/tests/hosts/main.rs" in files else "")
+
+
+def covered(commit, path):
+    """The test file with Mara's changes for coverage, or None if it needs none."""
+    source = old = git("show", f"{commit}:{path}").decode()
+    source = CLEARED.sub(FORWARDED, source)
+    if path == DAEMONS and "libc::SIGTERM" not in source:
+        for before, after in STOPPED:
+            if source.count(before) != 1:
+                sys.exit(f"{commit}: cannot change {path}")
+            source = source.replace(before, after)
+    return source if source != old else None
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    branch = f"refs/heads/{sys.argv[1]}"
+    commits = text("rev-list", "--reverse", f"{BASE}..{TIP}").split()
+    steps = [commit for commit in commits if changes_production_code(commit)]
+    if len(steps) != STEPS:
+        sys.exit(f"found {len(steps)} steps instead of {STEPS}")
+    number = {commit: place for place, commit in enumerate(steps, 1)}
+
+    def blob(data):
+        return text("hash-object", "-w", "--stdin", data=data)
+
+    fixed = [("100644", blob(CARGO_CONFIG), ".cargo/config.toml")]
+    fixed.append(("100644", blob((HERE.parent / "dev.toml").read_bytes()), "dev.toml"))
+    for name in ("README.md", "copy-builds", "generate", "souffle", "step", "switch", "worktree"):
+        mode = "100644" if name == "README.md" else "100755"
+        fixed.append((mode, blob((HERE / name).read_bytes()), f"playground/{name}"))
+
+    with tempfile.TemporaryDirectory() as scratch:
+        env = dict(os.environ, GIT_INDEX_FILE=f"{scratch}/index")
+
+        def tree(commit):
+            files = set(text("ls-tree", "-r", "--name-only", commit).splitlines())
+            if ".cargo/config.toml" in files:
+                sys.exit(f"{commit} has its own .cargo/config.toml")
+            # The last commits have files of their own for `dev`, for hosts that older ones lack.
+            own = [path for path in files if path.endswith("/dev.toml")]
+            entries = [*fixed, ("100644", blob(manifest(commit, files).encode()), "Cargo.toml")]
+            source = git("show", f"{commit}:{LISTED}").decode()
+            if '"--list"' not in source:
+                if source.count("fn main() {\n") != 1:
+                    sys.exit(f"{commit}: cannot extend {LISTED}")
+                source = source.replace("fn main() {\n", LISTING)
+                entries.append(("100644", blob(source.encode()), LISTED))
+            if subprocess.run(["git", "merge-base", "--is-ancestor", COVERED, commit]).returncode:
+                for path in files:
+                    if path.startswith(f"{TESTS}/") and path.endswith(".rs"):
+                        if source := covered(commit, path):
+                            entries.append(("100644", blob(source.encode()), path))
+            git("read-tree", commit, env=env)
+            info = "".join(f"{mode} {sha}\t{path}\n" for mode, sha, path in entries)
+            info += "".join(f"0 {'0' * 40}\t{path}\n" for path in own)
+            git("update-index", "--add", "--index-info", data=info.encode(), env=env)
+            return text("write-tree", env=env)
+
+        message = (
+            "build: fix the build settings of the Ripple playground\n\n"
+            "See playground/README.md.\n\n"
+            "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n"
+        )
+        parent = text("commit-tree", tree(BASE), "-p", BASE, data=message.encode())
+        for commit in commits:
+            name, mail, date = text("log", "-1", "--format=%an%n%ae%n%aI", commit).split("\n")
+            trailers = [f"--trailer=Original-commit: {commit}"]
+            if commit in number:
+                trailers.append(f"--trailer=Replay: {number[commit]}")
+            message = git("log", "-1", "--format=%B", commit)
+            message = git("interpret-trailers", "--no-divider", *trailers, data=message)
+            author = dict(os.environ, GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=mail, GIT_AUTHOR_DATE=date)
+            parent = text("commit-tree", tree(commit), "-p", parent, data=message, env=author)
+    # The empty old value makes Git refuse a branch that exists.
+    git("update-ref", branch, parent, "")
+    print(f"{sys.argv[1]} is {parent}: {len(commits)} commits, {len(steps)} steps")
+
+
+main()

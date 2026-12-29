@@ -97,6 +97,9 @@ pub fn session(directory: &Path, env: &[(&str, &Path)], calls: &[(&str, &Value)]
         .args(["--debug-stats", "mcp"])
         .current_dir(directory)
         .env_clear()
+        // cargo-affected names the file for this test's coverage; without it an instrumented
+        // `mara` writes a profile into the directory it runs in.
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
         .envs(
             (!env.iter().any(|(name, _)| *name == "XDG_RUNTIME_DIR"))
                 .then_some(("MARA_NO_DAEMON", Path::new("1"))),

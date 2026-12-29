@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# `playground/switch NUMBER [before]` checks out a replay step, or the state before it.
+set -euo pipefail
+[[ $# == 1 || ($# == 2 && $2 == before) ]] || { echo "usage: playground/switch NUMBER [before]" >&2; exit 2; }
+cd "$(git rev-parse --show-toplevel)"
+commit=$(playground/step "$1")
+git switch --quiet --detach "$commit${2:+^}"
+git log -1 --format='%h %s'
+exec playground/souffle

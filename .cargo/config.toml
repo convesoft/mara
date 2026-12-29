@@ -1,0 +1,3 @@
+# LLD starts a thread per core for each of about 20 test programs that Cargo links side by side.
+[target.'cfg(all(target_os = "linux", not(target_family = "wasm")))']
+rustflags = ["-Clink-arg=-Wl,--threads=4"]

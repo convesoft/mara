@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# `playground/copy-builds [FROM]` gives this worktree a copy of target/ from another worktree of the
+# playground, by default the first that has a build and is not building. The file system shares the
+# disk blocks where it can. Does nothing if this worktree has a build. Without a usable source it
+# only says so: Cargo then builds everything here.
+set -euo pipefail
+shopt -s dotglob nullglob
+
+note() { echo "copy-builds: $*" >&2; }
+here=$(git rev-parse --show-toplevel)
+if [[ -e $here/target/debug ]]; then exit 0; fi
+if [[ $# -gt 0 ]]; then
+    sources=("$1")
+else
+    mapfile -t sources < <(git worktree list --porcelain | sed -n 's/^worktree //p')
+fi
+
+new=''
+trap '[[ -z $new ]] || rm -rf "$new"' EXIT
+
+copy() {
+    local from=$1/target lock file entry
+    # Cargo's own locks, held until this subshell ends: a build in progress has half-written files.
+    for file in "$from"/*/.cargo-build-lock "$from"/*/*/.cargo-build-lock; do
+        [[ $file != "$from"/ripple/* ]] || continue
+        exec {lock}<"$file"
+        flock --shared --nonblock "$lock" || { note "Cargo builds in $1"; return 1; }
+    done
+    for entry in "$from"/*; do
+        case ${entry##*/} in
+        # Scratch files of tests, and unfinished copies.
+        tmp | copy.* | souffle.??????) ;;
+        # Ripple names its build directory after the path of the worktree, so only the baseline is
+        # of use elsewhere. Ripple replaces that file in one step, so a copy is never half-written.
+        ripple)
+            if [[ -f $entry/baseline.sqlite ]]; then
+                mkdir "$new/ripple"
+                cp -a --reflink=auto "$entry/baseline.sqlite" "$new/ripple/"
+            fi
+            ;;
+        *) cp -a --reflink=auto "$entry" "$new/" ;;
+        esac
+    done
+}
+
+for from in "${sources[@]}"; do
+    if [[ $from == "$here" || ! -d $from/playground || ! -e $from/target/debug/.cargo-build-lock ]]; then
+        continue
+    fi
+    mkdir -p "$here/target"
+    new=$(mktemp -d "$here/target/copy.XXXXXX")
+    if (copy "$from"); then
+        # The debug build goes last, because its presence says that the copy is complete.
+        for entry in "$new"/*; do
+            name=${entry##*/}
+            if [[ $name != debug && ! -e $here/target/$name ]]; then mv -T "$entry" "$here/target/$name"; fi
+        done
+        mv -T "$new/debug" "$here/target/debug"
+        note "copied the builds of $from"
+        exit 0
+    fi
+    rm -rf "$new"
+    new=''
+done
+note "no worktree of the playground has builds to copy; Cargo will build here"

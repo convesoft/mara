@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Prints the commit of a replay step, 1 to 100. BRANCH names another branch to search.
+set -euo pipefail
+[[ ${1:-} =~ ^[0-9]+$ ]] || { echo "usage: playground/step NUMBER" >&2; exit 2; }
+commit=$(git log --format=%H --grep="^Replay: $((10#$1))\$" "${BRANCH:-playground/ripple-replay}")
+[[ -n $commit && $commit != *$'\n'* ]] || { echo "step: no single commit for step $1" >&2; exit 1; }
+echo "$commit"

@@ -1,0 +1,41 @@
+# The commands of the Ripple playground, the same at every commit. See playground/README.md.
+format = 1
+
+[setup]
+run = ["playground/copy-builds", "playground/souffle"]
+
+[doctor]
+programs = ["git", "cargo", "cargo-nextest", "cargo-ripple"]
+
+# Checks out a replay step: `dev step 42`, or `dev step 42 before` for the state it starts from.
+[task.step]
+run = "playground/switch"
+weight = "light"
+
+# `dev worktree 42 DIR`
+[task.worktree]
+run = "playground/worktree"
+weight = "light"
+
+[task.build]
+run = "cargo build --locked --bin mara"
+
+[task.check]
+run = "cargo check --locked --workspace --all-targets"
+
+# `mara::performance` measures time, which coverage distorts. `mara::hosts` needs the Node addon and
+# the browser package. The pattern also holds for the commits that have no `mara::hosts` yet.
+[task.test]
+run = "cargo nextest run --locked --workspace -E 'not binary_id(/^mara::(hosts|performance)$/)'"
+
+[task.test.variant.affected]
+run = "cargo ripple run -- --locked --workspace -E 'not binary_id(/^mara::(hosts|performance)$/)'"
+
+[task.baseline]
+run = "cargo ripple collect --full -- --locked --workspace -E 'not binary_id(/^mara::(hosts|performance)$/)'"
+
+[task.baseline.variant.diff]
+run = "cargo ripple collect --diff -- --locked --workspace -E 'not binary_id(/^mara::(hosts|performance)$/)'"
+
+[task.select]
+run = "cargo ripple select --json -- --locked --workspace -E 'not binary_id(/^mara::(hosts|performance)$/)'"

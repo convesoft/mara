@@ -11,3 +11,32 @@ repository = "https://github.com/convesoft/mara"
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Settings of the replay playground, see playground/README.md.
+[workspace.metadata.ripple]
+version = 1
+environment = ["TMPDIR"]
+runtime = ["target/souffle-2.5/souffle"]
+built = ["target/debug/libmara_node.so"]
+
+# No test reads these.
+[[workspace.metadata.ripple.rule]]
+paths = [".agents/**", ".claude/**", ".github/**", ".zban/**", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "dev.toml", "playground/**"]
+filterset = "none()"
+
+# Older tests embed pages of docs/, which Ripple finds by itself. This is not `none()`, because
+# that would silence them.
+[[workspace.metadata.ripple.rule]]
+paths = ["docs/**"]
+filterset = "test(/^$/)"
+
+# A `mara` that a test kills writes no coverage.
+[[workspace.metadata.ripple.rule]]
+paths = ["crates/mara-engine/src/**", "crates/mara/src/**"]
+filterset = "(binary_id(=mara::programs) & test(/^interrupt::/)) | (binary_id(=mara::daemon) & test(/killed|ends_before_it_answers|stale_socket/))"

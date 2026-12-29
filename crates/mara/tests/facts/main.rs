@@ -177,6 +177,9 @@ impl Project {
             .args(["--format", "json"])
             .current_dir(self.root())
             .env_clear()
+            // cargo-affected names the file for this test's coverage; without it an instrumented
+            // `mara` writes a profile into the directory it runs in.
+            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
             .env("MARA_NO_DAEMON", "1")
             .env("TMPDIR", std::env::temp_dir())
             .output()
@@ -229,6 +232,9 @@ pub fn evaluate(
         .args(["--no-preprocessor", "-l", "", "wrapper.dl"])
         .current_dir(dir.path())
         .env_clear()
+        // cargo-affected names the file for this test's coverage; without it an instrumented
+        // `mara` writes a profile into the directory it runs in.
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)))
         .output()
         .expect("start souffle");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
