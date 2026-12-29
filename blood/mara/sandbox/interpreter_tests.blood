@@ -1,0 +1,95 @@
+namespace mara.sandbox
+
+/// A 64-bit little-endian ELF file with `entries` as its program headers, right after its header.
+priv fn elf(size: u16, count: u16, entries: [u8]) -> std.bytes.Bytes {
+    let file = std.bytes.Bytes.new()
+    file.push_bytes([0x7f, 'E', 'L', 'F', 2, 1])
+    while file.len() < 0x20 { file.push_byte(0) }
+    file.push_u64_le(64)
+    while file.len() < 0x36 { file.push_byte(0) }
+    file.push_u16_le(size)
+    file.push_u16_le(count)
+    while file.len() < 64 { file.push_byte(0) }
+    file.push_bytes(entries)
+    file
+}
+
+/// A program header of 56 bytes for `length` bytes at `at`.
+priv fn entry(kind: u32, at: u64, length: u64) -> std.bytes.Bytes {
+    let entry = std.bytes.Bytes.new()
+    entry.push_u32_le(kind)
+    entry.push_u32_le(0)
+    entry.push_u64_le(at)
+    entry.push_u64_le(0)
+    entry.push_u64_le(0)
+    entry.push_u64_le(length)
+    entry.push_u64_le(0)
+    entry.push_u64_le(0)
+    entry
+}
+
+/// The bytes of `file` at `at`, or none where it is shorter.
+priv fn piece(file: [u8], at: u64, length: u64) -> Option<Vec<u8>> {
+    if at > file.len() || length > file.len() - at { return .None }
+    .Some(file[at..at + length].to_vec())
+}
+
+/// The loader's path, `static` without one, or the problem.
+priv fn named(file: [u8]) -> str {
+    match try interpreter({ at, length => piece(file, at, length) }) {
+        .Ok(.Some(path)) => path.to_str_lossy()
+        .Ok(.None) => "static"
+        .Err(.NotElf) => "no ELF"
+        .Err(.Oversized) => "oversized"
+    }
+}
+
+// @mara verifies ADR-SOUFFLE-SANDBOX
+test "a table of maximal program headers is refused before it is read" {
+    let file = elf(0xffff, 0xffff, [])
+    let reads: Vec<(u64, u64)> = []
+    let got = try interpreter({ at, length => { reads.push((at, length)); piece(file, at, length) } })
+    assert got == .Err(.Oversized)
+    assert reads == [(0, 64)]
+}
+
+test "a table of 64 KiB is read and one entry more is not" {
+    // 1,170 entries of 56 bytes are 65,520 bytes.
+    let entries: Vec<u8> = Vec.filled(65520, 0)
+    assert named(elf(56, 1170, entries)) == "static"
+    assert named(elf(56, 1171, entries)) == "oversized"
+}
+
+test "the loader's path ends at its first NUL byte" {
+    let entries = entry(1, 0, 0)
+    entries.push_bytes(entry(3, 64 + 112, 8))
+    entries.push_bytes(b"/ld.so\x00x")
+    assert named(elf(56, 2, entries)) == "/ld.so"
+}
+
+test "a program without an interpreter entry is static" {
+    assert named(elf(56, 1, entry(1, 0, 0))) == "static"
+    assert named(elf(56, 0, [])) == "static"
+}
+
+test "a file that is no 64-bit little-endian ELF is refused" {
+    assert named([]) == "no ELF"
+    let whole = elf(56, 0, [])
+    assert named(whole.view_of()[0..63]) == "no ELF"
+    // The magic number, the class and the byte order.
+    for at in [0u64, 4, 5] {
+        let changed = whole.view_of().to_vec()
+        changed[at] = 9
+        assert named(changed) == "no ELF"
+    }
+}
+
+test "headers that lead outside the file or are too small are refused" {
+    // An entry size below that of a 64-bit file, and a table that the file does not hold.
+    assert named(elf(55, 1, entry(3, 0, 1))) == "no ELF"
+    assert named(elf(56, 2, entry(1, 0, 0))) == "no ELF"
+    // A path past the end, one too long, and an offset that no file has.
+    assert named(elf(56, 1, entry(3, 100, 100))) == "no ELF"
+    assert named(elf(56, 1, entry(3, 0, 4097))) == "no ELF"
+    assert named(elf(56, 1, entry(3, 0xffffffffffffffff, 8))) == "no ELF"
+}

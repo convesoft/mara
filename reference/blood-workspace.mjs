@@ -1,12 +1,14 @@
-// The files that a build of the Blood workspace reads, and copies of them for the checks that must
-// not touch this checkout. Every check that copies the workspace uses this one list.
+// The files that a build or a test of the Blood workspace reads, and copies of them for the checks
+// that must not touch this checkout. Every check that copies the workspace uses this one list.
 
 import fs from "node:fs";
 import path from "node:path";
 
+/** The Rust suite whose helper the tests of the sandbox build. */
+export const SANDBOX_SUITE = "crates/mara/src/rules/sandbox/tests.rs";
 /**
- * All that a build of the Blood workspace reads. A new input of scripts/blood, such as the source of
- * another generated file, belongs here too.
+ * All that a build or a test of the Blood workspace reads. A new input of scripts/blood, such as the
+ * source of another generated file, belongs here too.
  */
 const INPUTS = [
   "blood",
@@ -21,6 +23,9 @@ const INPUTS = [
   "crates/mara/src/cli/results/reporters.toml",
   "crates/mara/templates",
   "queries",
+  // Read by the tests of the sandbox. `dev setup` puts Soufflé there.
+  SANDBOX_SUITE,
+  "target/souffle-2.5/souffle",
 ];
 /** Whether scripts/blood ignores `file`, as a note beside the queries. */
 const ignored = (file) => file.startsWith("queries/") && !file.endsWith(".scm");
@@ -41,10 +46,11 @@ function requireAbsolute(root) {
 }
 
 /**
- * The files that a build of the workspace in the project at `from` reads, as paths relative to it
- * and as Blood and scripts/blood find them: also those that Git ignores, but no hidden ones, no
- * other files beside the queries, and none that scripts/blood generates. Refuses a link, also in place of a directory above an input, as Blood
- * does, since a check that edits a copy could write through it.
+ * The files that a build or a test of the workspace in the project at `from` reads, as paths relative
+ * to it and as Blood and scripts/blood find them: also those that Git ignores, but no hidden ones, no
+ * other files beside the queries, and none that scripts/blood generates. Refuses a link, also in
+ * place of a directory above an input, as Blood does, since a check that edits a copy could write
+ * through it.
  */
 export function inputsOf(from) {
   requireAbsolute(from);

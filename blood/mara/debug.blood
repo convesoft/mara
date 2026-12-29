@@ -1,7 +1,12 @@
-/// The program for tests that set hooks, built with `scripts/blood build mara.debug.main`. The
+/// The program for tests that set hooks, built with `scripts/blood program debug`. The
 /// release program contains nothing from this file.
 namespace mara.debug
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    provide { mara.Hooks.Environment(mara.debug.hook_values(std.sys.Env.vars_bytes())) } { mara.run_program() }
+/// `host.c` enters here with the arguments of the process, each ending in a NUL.
+@export("mara_main") pub fn entry(arguments: [u8]) -> i32 {
+    provide { std.sys.Host } {
+        provide { mara.Hooks.Environment(mara.debug.hook_values(std.sys.Env.vars_bytes())) } {
+            mara.run_program(mara.split_arguments(arguments)).to_i32()
+        }
+    }
 }
