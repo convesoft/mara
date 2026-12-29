@@ -1,0 +1,117 @@
+namespace mara.cli
+
+/// Why `check` refuses `value`, or nothing when it takes it.
+priv fn why(check: Check, value: str) -> str {
+    try { check.apply(value)?; "" } catch { Refused { why } => why }
+}
+
+priv fn takes(check: Check, value: str) -> bool { why(check, value) == "" }
+
+// @mara verifies REQ-ONE-PROJECT-PER-OPERATION
+test "a project path is normalized, and one outside the project is refused" {
+    let cases: [(str, str); 5] = [
+        ("docs", "docs"), ("docs/", "docs"), ("./docs", "docs"),
+        ("./docs/./a.mara.md", "docs/a.mara.md"), ("docs//links/", "docs/links"),
+    ]
+    for case in cases { assert project_path(case.0)? == case.1 }
+    for text in ["", ".", "./", "/docs", "../docs", "docs/../x", "docs/.."] { assert !takes(.ProjectPath, text) }
+    assert why(.ProjectPath, "/docs") == "`/docs` is absolute: name a file or directory relative to the project root"
+    assert why(.ProjectPath, "docs/..").starts_with("`docs/..` is not below the project root: ")
+    assert why(.ProjectPath, "./").starts_with("`./` is the project root itself; leave the option out ")
+}
+
+test "a limit is 1 to 100 as Rust reads a number" {
+    for text in ["1", "100", "+7", "007"] { assert takes(.Limit, text) }
+    for text in ["0", "101", "-1", "x", "", " 5", "+", "++5", "18446744073709551616", "99999999999999999999999"] {
+        assert why(.Limit, text) == "a page holds 1 to 100 records, not `$text`"
+    }
+}
+
+test "a number is read up to the largest without overflow" {
+    assert parse_number("18446744073709551615") == .Some(std.u64.MAX)
+    assert parse_number("18446744073709551616") is .None
+    assert parse_number("18446744073709551620") is .None
+}
+
+test "each line option has the words of its operation" {
+    assert takes(.CreateLine, "1") && takes(.MoveLine, "+12")
+    assert why(.CreateLine, "0") == "a line is a number from 1, not `0`"
+    assert why(.MoveLine, "a") == "a line is a whole number from 1, not `a`"
+}
+
+test "a cursor is a lowercase key and an offset" {
+    let key = std.text.repeat("0a", 32)
+    assert takes(.Cursor, "$key.40") && takes(.Cursor, "$key.0")
+    let upper = std.text.repeat("0A", 32)
+    for text in ["", "40", ".40", key, "$key.", "$key.+4", "$key.-4", "$key.4.0", "$upper.4", "a$key.4", "$key.18446744073709551616"] {
+        assert why(.Cursor, text) == "`$text` is not a cursor: pass the `next_cursor` of the previous page"
+    }
+}
+
+test "a field to write names a key and holds one line" {
+    for text in ["status=draft", "a=b=c", " Risk level =high"] { assert takes(.FieldValue, text) }
+    let cases: [(str, str); 9] = [
+        ("status", "a field is `<key>=<value>`, not `status`"),
+        ("=x", "a field is `<key>=<value>`, not `=x`"),
+        ("\u{3000}=x", "a field is `<key>=<value>`, not `\u{3000}=x`"),
+        ("TYPE=x", "`Type` is no field: "),
+        ("\u{a0}Id =x", "`ID` is no field: "),
+        ("a=", "the value of `a` is empty: remove a field's rows with `--clear-field a`"),
+        ("a=b\nc", "the value of `a` holds a line break, which a heading or table cell cannot"),
+        ("a= b", "the value of `a` starts or ends with a space or tab, which reading drops"),
+        ("a=b\t", "the value of `a` starts or ends with a space or tab, which reading drops"),
+    ]
+    for case in cases { assert why(.FieldValue, case.0).starts_with(case.1) }
+}
+
+test "the other text options refuse what they cannot use" {
+    assert takes(.FieldFilter, "status=") && takes(.Input, "a=@rows.json") && takes(.Title, "#a |")
+    assert why(.FieldFilter, "=x") == "a field filter is `<key>=<value>`, not `=x`"
+    assert why(.FieldFilter, "x") == "a field filter is `<key>=<value>`, not `x`"
+    assert why(.Input, "=x") == "`=x` names no input: write `<name>=<value>` or `<name>=@<file>`"
+    assert why(.Title, "") == "a title is empty"
+    assert why(.Title, "a\rb") == "a title holds a line break, which a heading or table cell cannot"
+    assert takes(.ClearedField, "Risk level")
+    assert why(.ClearedField, " ") == "a field to clear is named by its key"
+    assert why(.ClearedField, " Status ") == "`Status` cannot be cleared: every item has one"
+    for name in ["lean", "engineering", "empty"] { assert takes(.Template, name) }
+    assert !takes(.Template, "Lean")
+    assert why(.Reporter, "junit") == "`junit` is no reporter that Mara reads: `nextest`, `pytest`, `vitest`, `go-test`, `bats`, `pg_prove`, `lspec`, `apex`, `blood`"
+    for check in [Check.Candidate, Check.BasePath, Check.OutputFile] { assert takes(check, " ") && !takes(check, "") }
+    assert takes(.GrammarVersion, "v1.2-rc_3+b") && !takes(.GrammarVersion, ".1") && !takes(.GrammarVersion, "é")
+    assert takes(.Commit, std.text.repeat("0a", 20)) && !takes(.Commit, std.text.repeat("0A", 20)) && !takes(.Commit, "0a0a0a0")
+}
+
+test "a grammar repository is an https URL or plain http to a loopback address" {
+    for url in [
+        "https://github.com/tree-sitter/tree-sitter-rust/releases/download", "HTTPS://example.com",
+        "http://127.0.0.1:8080/grammars", "http://127.1.2.3", "http://127.0.0.1.", "http://[::1]:9000/",
+        "http://[0:0:0:0:0:0:0:1]", "https://[2001:db8::1]:65535", "https://example.org:00443/g",
+    ] { assert why(.Repository, url) == "" }
+    for url in [
+        "http://example.com/g", "http://localhost:8080", "http://128.0.0.1", "http://[::2]", "http://[::ffff:127.0.0.1]",
+        "ftp://127.0.0.1/g", "file:///tmp/g", "127.0.0.1:8080", "https://", "https://user:secret@example.com/g",
+        "https://example.com/g?x=1", "https://example.com/g#x", "https://example.com/a b", "https://example.com/\u{85}",
+        "https://example.org:abc/g", "https://example.org:/g", "https://example.org:0/g", "https://example.org:65536/g",
+        "https://example.org:123456/g", "https://example.org:443:443/g", "https://exa_mple.org/g",
+        "https://example..org/g", "https://%65xample.org/g", "https://[::1/g", "https://[example.org]/g",
+        "https://example.org\\@other.org/g", "",
+    ] { assert !takes(.Repository, url) }
+}
+
+test "an origin has the form that browsers send" {
+    for origin in [
+        "http://127.0.0.1:5173", "https://example.com", "http://localhost", "http://example.com.",
+        "http://example.com.:8080", "http://[::1]:8080", "https://[2001:db8::1]", "https://a-b.example.com:8443",
+        "http://xn--bcher-kva.example", "http://1:65535",
+    ] { assert why(.Origin, origin) == "" }
+    for origin in [
+        "null", "", "*", "file:///", "ws://example.com", "HTTP://example.com", "127.0.0.1:5173", "http://",
+        "http://:8080", "http://127.0.0.1:5173/", "http://127.0.0.1:5173/path", "http://example.com?x",
+        "http://example.com#x", "http://user@example.com", "http://*.example.com", "http://exa mple.com",
+        "http://example.com\t", "http://example.com\u{7f}", "http://Example.com", "http://example.com:",
+        "http://example.com:0", "http://example.com:08080", "http://example.com:65536", "http://example.com:123456",
+        "http://example.com:+80", "http://example.com:80", "https://example.com:443", "http://a:b:80",
+        "http://[::1", "http://[]:80", "http://[abc]", "http://[::1]x", "http://[::1]:80",
+    ] { assert !takes(.Origin, origin) }
+}

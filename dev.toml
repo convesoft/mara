@@ -72,6 +72,11 @@ weight = "light"
 needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
 run = "node reference/blood.mjs {args}"
 
+# The command line and the tools of the port, beside those of Rust.
+[task.verify.variant.blood-cli]
+needs = [{ project = "crates", task = "build" }]
+run = "node reference/blood-cli.mjs {args}"
+
 # The JSON reader of the port, beside the serde_json that Cargo.lock pins.
 [task.verify.variant.json]
 needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]

@@ -10,6 +10,9 @@
 // {id, expected, actual} and exit as `dev verify cli` does. The first run downloads one Blood
 // package.
 //
+// Needs Blood, Clang, Node.js, `cc`, Soufflé and the Rust build. Takes 45 s for 137 checks. Writes the
+// rows to target/verify/blood.json.
+//
 // @mara verifies ADR-PORT-BASELINE
 // @mara verifies ADR-PORT-HOOKS
 // @mara verifies ADR-PORT-CALLS
@@ -21,7 +24,16 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Copy, DEBUG, REFUSED, refusal, RELEASE, RESOURCES, run } from "./blood-copy.mjs";
+import {
+  Copy,
+  DEBUG,
+  REFUSED,
+  refusal,
+  RELEASE,
+  RESOURCES,
+  run,
+  usageOfPort,
+} from "./blood-copy.mjs";
 import { checkCalls, checkOptions, checkProgram } from "./blood-program.mjs";
 import { checkResources } from "./blood-resources.mjs";
 import { copyWorkspace, SANDBOX_SUITE } from "./blood-workspace.mjs";
@@ -34,26 +46,17 @@ const ROWS = path.join(checkout, "target/verify/blood.json");
 
 /** The tests of the engine's version line. */
 const VERSION_TESTS = ["engine/version_tests.blood"];
-/**
- * The files whose tests must all stay pure, so that Blood caches their verdicts, and how many tests
- * they hold at least. Tests of hosts belong in other files, because they run each time.
- */
-const PURE_TESTS = [
-  ...VERSION_TESTS,
-  "mara/guide_tests.blood",
-  "mara/hooks_tests.blood",
-  "mara/program_tests.blood",
-  "mara/resources_tests.blood",
-  "mara/sandbox/interpreter_tests.blood",
-  "mara/sandbox/launch_tests.blood",
-  "mara/sandbox/policy_tests.blood",
-];
-const PURE_COUNT = 38;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
 
 /** The tests that start Soufflé, and the one that builds the helper of the Rust suite to pass. */
 const SANDBOX_TESTS = ["mara/sandbox/confinement_tests.blood"];
 const SANDBOX_CONTROL = "mara.sandbox.the helper without an attempt passes";
+
+/**
+ * The files whose tests use the host. Blood runs them each time, as it does those that count steps
+ * with `std.perf`. The tests of every other file must stay pure, so that Blood caches their verdicts.
+ */
+const HOST_TESTS = [...SANDBOX_TESTS];
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
 const counts = (report) => pick(report, "status", "executed", "cached", "failed", "refused");
@@ -66,8 +69,25 @@ function testNamed({ choices, status }, test) {
 /** What became of the test that a change to the version line must break. */
 const versionTest = (report) => testNamed(report, VERSION_TEST);
 const COLD = ["status", "failed", "refused", "skipped", "executed", "cached"];
-const UNPORTED = "mara: this build in Blood answers only `mara --version`";
+const UNPORTED = "mara: error[unavailable-operation]: this build in Blood does not run `";
 const BROKEN = { status: 1, cached: false, stop: "Failed" };
+
+/** The test files of `copy` that must stay pure without the files `host`, and how many tests they declare. */
+function pureTests(copy, host) {
+  const root = copy.file("blood");
+  const files = fs
+    .readdirSync(root, { recursive: true })
+    .filter((file) => file.endsWith("_tests.blood"))
+    .sort();
+  const missing = host.filter((file) => !files.includes(file));
+  if (missing.length) throw new Error(`no test file is named ${missing}`);
+  const text = (file) => fs.readFileSync(path.join(root, file), "utf8");
+  // In code only: a comment that names it must not exempt the file.
+  const countsSteps = (file) => /\bstd\.perf\./.test(text(file).replace(/\/\/.*/g, ""));
+  const pure = files.filter((file) => !host.includes(file) && !countsSteps(file));
+  const declared = pure.flatMap((file) => text(file).match(/^test "/gm) ?? []);
+  return { files: pure, count: declared.length };
+}
 
 const names = ({ choices }) => choices.map(({ name }) => name).sort();
 
@@ -87,7 +107,7 @@ const warmed = (before) => ({
   omitted: 0,
   passed: before.picked,
   sameTests: true,
-  enoughPure: true,
+  allPure: true,
   uncachedPure: [],
 });
 
@@ -96,17 +116,18 @@ const mostCached = ({ cached, picked }) => cached * 2 > picked;
 
 /**
  * Runs the unchanged workspace again after the run `before`. Gives what `warmed` expects of it, and
- * its report.
+ * its report. The tests of the files `host` run each time.
  */
-async function warmRun(copy, before) {
+async function warmRun(copy, before, host = HOST_TESTS) {
   const warm = await copy.test();
   // Blood reports no file for a test, so a run of the pure files alone names theirs.
-  const pure = names(await copy.test(PURE_TESTS));
+  const { files, count } = pureTests(copy, host);
+  const pure = names(await copy.test(files));
   const kept = new Set(names({ choices: warm.choices.filter(({ cached }) => cached) }));
   const kinds = {
     ...pick(warm, "status", "failed", "refused", "skipped", "omitted", "passed"),
     sameTests: JSON.stringify(names(warm)) === JSON.stringify(names(before)),
-    enoughPure: pure.length >= PURE_COUNT,
+    allPure: pure.length === count,
     uncachedPure: pure.filter((name) => !kept.has(name)),
   };
   return { kinds, warm };
@@ -146,7 +167,8 @@ async function checkStore(copy) {
   // verdict of the warm store.
   const title = copy.fresh();
   const hostTest = `mara.${title}`;
-  const probe = `blood/mara/${title}_tests.blood`;
+  const file = `mara/${title}_tests.blood`;
+  const probe = `blood/${file}`;
   copy.add(
     probe,
     `namespace mara
@@ -158,13 +180,13 @@ test "${title}" {
   );
   const grown = await copy.test();
   const ran = ({ choices }) => names({ choices: choices.filter(({ cached }) => !cached) });
-  const beside = await warmRun(copy, grown);
+  const beside = await warmRun(copy, grown, [...HOST_TESTS, file]);
   copy.row(
     "store/host-test-added",
     { ...warmed(grown), ran: [...ran(own.warm), hostTest].sort() },
     { ...beside.kinds, ran: ran(beside.warm) },
   );
-  const added = (await copy.test([path.relative("blood", probe)])).choices;
+  const added = (await copy.test([file])).choices;
   copy.row(
     "store/host-test-runs",
     [{ name: hostTest, cached: false }],
@@ -550,6 +572,8 @@ async function checkVersion(copy) {
     const unported =
       ported.status === 2 && ported.stdout === "" && ported.stderr.startsWith(UNPORTED);
     const expected = unported ? ported : await answer(args, rust);
+    // The usage of the port lacks the one operation that stays in Rust.
+    if (!args.length) expected.stdout = usageOfPort(expected.stdout);
     copy.row(`version/refuses-or-answers ${args.join(" ")}`, expected, ported);
   }
 

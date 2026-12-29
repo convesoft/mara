@@ -1,0 +1,145 @@
+/// The operations of the command line and of the MCP server, and what each takes.
+///
+/// The CLI, the MCP server and the daemon read the same [[Operation]]: [[parse]] reads command line
+/// words with it, [[tools]] and [[tool_args]] give its MCP form, and [[Args.push]] checks each value
+/// for all of them, as `crates/mara/src/cli.rs` does.
+namespace mara.cli
+
+/// Which operation a request names. A dispatcher matches on it without a default, so that an
+/// operation it does not run does not compile.
+@derive(Copy, Eq, Show)
+pub enum OperationId {
+    ProjectValidate
+    ProjectInit
+    ProjectFix
+    ItemValidate
+    SchemaValidate
+    Search
+    Get
+    RelationList
+    ItemList
+    SchemaList
+    SchemaGet
+    ItemMove
+    ItemRename
+    ItemCreate
+    ItemUpdate
+    ItemDelete
+    RelationAdd
+    RelationRemove
+    QueryList
+    QueryExecute
+    QueryView
+    QueryGate
+    QueryReport
+    CodeAdd
+    CodeUpdate
+    ResultsRead
+    DaemonStatus
+    DaemonStart
+    DaemonStop
+    Mcp
+    Prime
+}
+
+/// Where an operation runs.
+@derive(Copy, Eq, Show)
+pub enum Run {
+    /// Answers one request about an existing project, here or in the daemon. Also an MCP tool.
+    Document
+    /// A document operation that creates the project, always in the client. Also an MCP tool.
+    InProcess
+    /// Answers one request as a document operation does, but is no MCP tool.
+    Command
+    /// Serves requests until its input ends.
+    Serve
+}
+
+pub struct Operation {
+    pub id: OperationId
+    /// The words that name it, such as `project validate`.
+    pub words: Vec<str>
+    /// What it does, in one sentence: its MCP tool's description.
+    pub summary: str
+    /// Its positional arguments.
+    pub arguments: Vec<Argument>
+    pub options: Vec<Opt>
+    pub run: Run
+}
+
+/// Its words as the command line takes them.
+pub fn Operation.name(operation: Operation) -> str { std.text.join(operation.words, " ") }
+
+/// The name of its MCP tool.
+priv fn tool_name(operation: Operation) -> str { std.text.join(operation.words, "_") }
+
+/// Whether it is an MCP tool.
+priv fn is_document(operation: Operation) -> bool {
+    match operation.run {
+        .Document | .InProcess => true
+        .Command | .Serve => false
+    }
+}
+
+// @mara implements REQ-UNAVAILABLE-NOT-PARTIAL
+/// Whether the daemon runs it. Only a document operation on an existing project does.
+priv fn is_served(operation: Operation) -> bool { operation.run == .Document }
+
+/// How often a positional argument is given.
+@derive(Copy, Eq, Show)
+pub enum Count { Once, OnceOrMore, AtMostOnce }
+
+pub struct Argument {
+    pub name: str
+    /// What it names: its MCP parameter's description.
+    pub help: str
+    /// Only the last argument of a [[Run.Command]] can repeat or be left out.
+    pub count: Count = .Once
+}
+
+/// `<name>`, `<name>...` or `[<name>]`, as the usage and messages write it.
+pub fn Argument.shown(argument: Argument) -> str {
+    match argument.count {
+        .Once => "<${argument.name}>"
+        .OnceOrMore => "<${argument.name}>..."
+        .AtMostOnce => "[<${argument.name}>]"
+    }
+}
+
+/// What an option's value is.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// Text: a string in MCP.
+    Text
+    /// A whole number: a JSON integer in MCP.
+    Integer
+    /// `<name>=<value>` or `<name>=@<file>`, an input that a request supplies. In MCP one object from
+    /// each input's name to one value as a string or to a list of rows.
+    Inputs
+    /// A file of the CLI's caller. Only the CLI has it (`ADR-OUTPUT-CLI-ONLY`).
+    Output
+    /// No value: `--<name>` alone, kept as an empty value.
+    Flag
+}
+
+/// An option: `--<name> <value>` or `--<name>=<value>`.
+pub struct Opt {
+    pub name: str
+    /// What the value is, as the usage names it.
+    pub value: str
+    /// What it does: its MCP parameter's description.
+    pub help: str
+    pub repeatable: bool = false
+    /// Whether the operation needs it.
+    pub required: bool = false
+    pub kind: Kind = .Text
+    /// What a value must be.
+    pub check: Check = .Anything
+}
+
+/// `[--<name> <value>]`, with `...` when it repeats, as the usage writes it.
+pub fn Opt.shown(option: Opt) -> str {
+    if option.kind == .Flag { return "[--${option.name}]" }
+    let repeats = if option.repeatable { "..." } else { "" }
+    "[--${option.name} <${option.value}>]$repeats"
+}
