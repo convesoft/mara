@@ -22,12 +22,8 @@ pub shareable extern service C {
     fn actions_destroy(actions: u64) -> i32 = "posix_spawn_file_actions_destroy"
     fn attributes_init(attributes: u64) -> i32 = "posix_spawnattr_init"
     fn attributes_flags(attributes: u64, flags: i16) -> i32 = "posix_spawnattr_setflags"
+    fn attributes_defaults(attributes: u64, @ptr signals: [u8]) -> i32 = "posix_spawnattr_setsigdefault"
     fn attributes_destroy(attributes: u64) -> i32 = "posix_spawnattr_destroy"
-    fn malloc(size: u64) -> u64 = "malloc"
-    fn free(at: u64) = "free"
-    fn put(to: u64, @ptr from: [u8], size: u64) -> u64 = "memcpy"
-    fn length(mut to: u64, from: u64, size: u64) -> u64 = "memcpy"
-    fn take(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
 }
 
 /// The two ends that `pipe` opens.
@@ -100,7 +96,7 @@ pub fn shown(path: [u8]) -> str { std.text.from_utf8_lossy(path) }
 /// C strings in one block of C's memory, and the array of their addresses, with 0 at its end.
 linear struct Strings { block: u64, at: Vec<u64> }
 
-priv fn Strings.new(all: Vec<Vec<u8>>) -> Strings needs { C } fails { std.os.Errno } {
+priv fn Strings.new(all: Vec<Vec<u8>>) -> Strings needs { mara.Memory } fails { std.os.Errno } {
     let bytes = std.bytes.Bytes.new()
     let starts: Vec<u64> = []
     for one in all {
@@ -108,40 +104,49 @@ priv fn Strings.new(all: Vec<Vec<u8>>) -> Strings needs { C } fails { std.os.Err
         bytes.push_bytes(one)
         bytes.push_byte(0)
     }
-    let block = C.malloc(bytes.len() + 1)
+    let block = mara.Memory.malloc(bytes.len() + 1)
     if block == 0 { fail std.os.Errno { code: std.os.ENOMEM } }
-    let _ = C.put(block, bytes.view_of(), bytes.len())
+    let _ = mara.Memory.put(block, bytes.view_of(), bytes.len())
     let at = [block + start for start in starts]
     at.push(0)
     Strings { block, at }
 }
 
-priv fn Strings.release(move strings: Strings) needs { C } {
+priv fn Strings.release(move strings: Strings) needs { mara.Memory } {
     let Strings { block, .. } = move strings
-    C.free(block)
+    mara.Memory.free(block)
 }
 
 /// Room for a `posix_spawnattr_t`, the larger of the two that a spawn needs, in glibc and musl.
 priv const SPAWN_ROOM: u64 = 512
 
+/// The `sigset_t` of glibc and musl that holds SIGPIPE, number 13, alone.
+priv fn only_sigpipe() -> Vec<u8> {
+    let set = Vec.filled<u8>(128, 0u8)
+    set[1] = 0x10
+    set
+}
+
 /// Runs `arguments[0]` in a process group of its own with all streams at `/dev/null`, and returns its
-/// PID. std's own spawns change an environment that is no UTF-8.
-pub fn spawn(arguments: Vec<Vec<u8>>, environment: Vec<Vec<u8>>) -> i32 needs { C } fails { std.os.Errno } {
+/// PID. SIGPIPE has its default action there, as in what Rust starts, although this process ignores it.
+/// std's own spawns change an environment that is no UTF-8.
+pub fn spawn(arguments: Vec<Vec<u8>>, environment: Vec<Vec<u8>>) -> i32 needs { C, mara.Memory } fails { std.os.Errno } {
     let words = Strings.new(arguments)?
     defer Strings.release(move words)
     let variables = Strings.new(environment)?
     defer Strings.release(move variables)
-    let actions = C.malloc(SPAWN_ROOM)
-    defer C.free(actions)
-    let attributes = C.malloc(SPAWN_ROOM)
-    defer C.free(attributes)
+    let actions = mara.Memory.malloc(SPAWN_ROOM)
+    defer mara.Memory.free(actions)
+    let attributes = mara.Memory.malloc(SPAWN_ROOM)
+    defer mara.Memory.free(attributes)
     if actions == 0 || attributes == 0 { fail std.os.Errno { code: std.os.ENOMEM } }
     checked(C.actions_init(actions))?
     defer { let _ = C.actions_destroy(actions) }
     checked(C.attributes_init(attributes))?
     defer { let _ = C.attributes_destroy(attributes) }
-    // POSIX_SPAWN_SETPGROUP: group 0 stands for the process's own.
-    checked(C.attributes_flags(attributes, 2))?
+    checked(C.attributes_defaults(attributes, only_sigpipe()))?
+    // POSIX_SPAWN_SETPGROUP, where group 0 stands for the process's own, and POSIX_SPAWN_SETSIGDEF.
+    checked(C.attributes_flags(attributes, 2 | 4))?
     let null = ended(std.bytes.of_str("/dev/null"))
     for stream in 0i32..3i32 { checked(C.actions_open(actions, stream, null, std.os.O_RDWR, 0))? }
     let pid: i32 = 0

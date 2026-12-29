@@ -84,7 +84,7 @@ pub struct Starting { pid: i32 }
 /// Starts `mara daemon start` for this build, detached from the client's streams and process group, in
 /// the client's directory and environment, and with its `--project`. `.None` when it cannot start, which
 /// is no failure of the request: that runs in the client's process all the same.
-pub fn start_daemon(project: Option<str>) -> Option<Starting> needs { std.os.Libc, std.sys.Env, C } {
+pub fn start_daemon(project: Option<str>) -> Option<Starting> needs { std.os.Libc, std.sys.Env, C, mara.Memory } {
     let path = executable_path() catch { Fault { .. } => return .None }
     let arguments: Vec<Vec<u8>> = [path]
     if project is .Some(root) {

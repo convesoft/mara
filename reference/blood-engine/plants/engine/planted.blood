@@ -1,0 +1,191 @@
+/// Faults that reference/blood-engine.mjs must find in the engine, and look-alikes that it must not.
+/// `// refused:` is part of the message for the next definition, and `// pure` means none.
+namespace engine.planted
+
+// pure
+/// Names std.sys.Fs.read(p), dbg(x) and std.perf.now_ns() in a comment.
+pub fn commented(values: Vec<u64>) -> u64 {
+    // needs { std.sys.Fs } provide { std.sys.Host } @export("engine_x") extern service Clock
+    values.len()
+}
+
+// pure
+pub fn quoted() -> str { "std.sys.Fs.read(p) needs { std.sys.Fs }; dbg(std.perf.now_ns())" }
+
+// pure
+pub fn sorted(values: Vec<u64>) -> Vec<u64> {
+    let out = values.clone()
+    out.sort()
+    assert out.len() == values.len()
+    out
+}
+
+// pure
+pub fn hashed(text: str) -> u64 { std.hash.blake3(text)[0].to_u64() }
+
+// pure
+priv fn visited(values: [u64], visit: u64 -> u64) -> u64 { planted.each(values, { value => visit(value) }) }
+
+// pure
+/// A callback that the engine alone supplies, as the Markdown reader does.
+pub fn doubled(values: [u64]) -> u64 { visited(values, { value => value * 2 }) }
+
+// pure
+pub fn from_dependency(text: str) -> u64 { planted.clean(text) + planted.Measure.measure(planted.Quiet { text: text.clone() }) }
+
+// refused: std.perf.now_ns is host code
+pub fn timed() -> u64 { std.perf.now_ns() }
+
+// refused: std.perf.now_ns is host code
+priv fn timed_uncalled() -> u64 { std.perf.now_ns() }
+
+// refused: std.perf.heap_allocs is host code
+pub fn allocations() -> u64 { std.perf.heap_allocs() }
+
+// refused: std.perf.steps is host code
+/// Two calls with the same arguments give two answers.
+pub fn steps() -> u64 { std.perf.steps() }
+
+// refused: std.dbg prints
+priv fn debugged(value: u64) -> u64 { dbg(value) }
+
+// refused: std.perf.now_ns is host code
+pub fn timed_in_closure(values: Vec<u64>) -> Vec<u64> { values.filter { value => value > std.perf.now_ns() } }
+
+priv fn call(read: () -> u64) -> u64 { read() }
+
+// refused: std.perf.now_ns is host code
+priv fn tick() -> u64 { std.perf.now_ns() }
+
+// refused: engine.planted.tick > std.perf.now_ns is host code
+pub fn timed_as_value() -> u64 { call(tick) }
+
+// refused: planted.clock > std.perf.now_ns is host code
+pub fn timed_in_dependency() -> u64 { planted.clock() }
+
+// refused: planted.printed > std.dbg prints
+pub fn debugged_in_dependency(value: u64) -> u64 { planted.printed(value) }
+
+// refused: std.perf.now_ns is host code
+pub fn timed_in_trait(text: str) -> u64 { planted.Measure.measure(planted.Timed { text: text.clone() }) }
+
+// refused: std.perf.now_ns is host code
+pub fn timed_in_operator(at: u64) -> bool { planted.Moment { at } == planted.Moment { at: 0 } }
+
+// refused: takes a service from its caller
+pub fn reads(path: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read(path) ?? []).len() }
+
+// refused: takes a service from its caller
+priv fn reads_in_dependency(path: str) -> u64 needs { std.sys.Fs } { planted.size(path) }
+
+// refused: takes a service from its caller
+pub fn logs() needs { std.Log } { std.Log.info("x") }
+
+// refused: takes a service from its caller
+pub fn prints() needs { std.os.Libc } { std.os.print("x") ?? () }
+
+// refused: is a service
+pub service Clock { fn now() -> u64 }
+
+// refused: takes a service from its caller
+pub fn stamped() -> u64 needs { Clock } { Clock.now() }
+
+// refused: is a service
+priv extern service Clib { fn strnlen(@ptr text: [u8], most: u64) -> u64 = "strnlen" }
+
+// refused: is host code in std/rt/term_exit/host.blood
+pub fn wakes() -> u64 { std.os.TermWakeHandle.inert().to_u64() }
+
+// refused: asks which host it runs on
+pub fn differs_by_host() -> bool { std.os.target() is .Linux }
+
+// refused: takes a function from its caller
+pub fn visits(values: [u64], visit: u64 -> u64) -> u64 { visited(values, visit) }
+
+// refused: takes a function from its caller
+pub fn visits_pointer(visit: fn(u64) -> u64) -> u64 { visit(1) }
+
+// refused: holds a function
+/// An innocent name for a type that holds a function.
+pub struct Hidden { pub settings: planted.Settings }
+
+// refused: takes a function from its caller
+pub fn visits_field(hidden: Hidden) -> u64 {
+    let .Some(options) = hidden.settings.inner else { return 0 }
+    let visit = options.on_line
+    visit(1)
+}
+
+// refused: runs the `planted.Measure` of its caller
+pub fn measures<T: planted.Measure>(value: T) -> u64 { planted.Measure.measure(value) }
+
+// refused: runs the `Show` of its caller
+pub fn shows<T: Show>(value: T) -> str { "$value" }
+
+// pure
+/// Copying and dropping are the language's own, so no code of the caller runs.
+pub fn repeated<T: Clone>(value: T, count: u64) -> Vec<T> { Vec.filled(count, value.clone()) }
+
+// pure
+pub struct One { pub at: u64 }
+
+// refused: holds a function
+/// Showing it runs the function of its caller.
+pub struct Label { pub render: fn(u64) -> u64 }
+
+// refused: takes a type from its caller
+/// Showing it runs the `Show` of its caller.
+pub struct Entry<T> { pub value: T }
+
+// refused: implements `planted.Show`, which a host can use
+/// Not the trait of `std`.
+impl planted.Show for One { fn show(value: One, visit: fn(u64) -> u64) -> u64 { visit(value.at) } }
+
+// refused: is a trait that a host can use
+pub trait Visit { fn apply(value: Self, visit: fn(u64) -> u64) -> u64 }
+
+// pure
+/// The trait is refused, and its implementations go with it.
+impl Visit for One { fn apply(value: One, visit: fn(u64) -> u64) -> u64 { visit(value.at) } }
+
+// refused: implements `planted.Measure`, which a host can use
+impl planted.Measure for One { fn measure(value: One) -> u64 { value.at } }
+
+// pure
+/// No host can name it.
+priv trait Own { fn same(value: Self) -> u64 }
+
+// pure
+impl Own for One { fn same(value: One) -> u64 { value.at } }
+
+pub struct Sized { pub text: str, pub count: u64 }
+
+// refused: uses std.mem.size_of, whose answer depends on the target
+/// 7 on Linux and 6 as WebAssembly, for a type with as many pointers as a diagnostic.
+pub fn sized(bytes: u64) -> u64 { bytes / std.mem.size_of<Sized>() }
+
+// refused: uses std.mem.align_of, whose answer depends on the target
+priv fn aligned() -> u64 { std.mem.align_of<Sized>() }
+
+// refused: engine.planted.sized uses std.mem.size_of, whose answer depends on the target
+pub fn sized_below(bytes: u64) -> u64 { sized(bytes) + 1 }
+
+// refused: uses std.Vec.sort_unstable_by, whose answer depends on the target
+/// Equal elements end in another order as WebAssembly.
+pub fn sorted_unstably(values: Vec<Sized>) -> Vec<Sized> {
+    let out = values.clone()
+    out.sort_unstable_by { a, b => a.count.cmp(b.count) }
+    out
+}
+
+// refused: uses std.cpu.has_avx512_v4, whose answer depends on the target
+pub fn wide_registers() -> bool { std.cpu.has_avx512_v4() }
+
+// refused: uses std.os.UNIX_PATH_MAX, a value of the host
+pub fn longest_socket_path() -> u64 { std.os.UNIX_PATH_MAX }
+
+// refused: std.path.OsPath.is_absolute > std.path.host_flavor asks which host it runs on
+pub fn rooted(path: str) -> bool { std.path.OsPath.from_str(path).is_absolute() }
+
+// pure
+pub type Offset = u64 where self < 1000

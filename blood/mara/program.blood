@@ -4,8 +4,8 @@ namespace mara
 /// Answers `arguments`, without the program's name, and returns the exit status.
 pub fn run_program(arguments: Vec<std.bytes.Bytes>) -> u8
     needs {
-        Steps, Hooks, mara.daemon.Handler, mara.daemon.Json, mara.daemon.C, std.os.Libc, std.sys.Clock, std.sys.Env,
-        std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Threads,
+        Steps, Memory, Hooks, mara.mcp.Operations, mara.daemon.Handler, mara.daemon.Json, mara.daemon.C, std.os.Libc,
+        std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Threads,
     }
 {
     // Before anything else, since reading the umask can set it for a moment.
@@ -63,13 +63,32 @@ priv fn Answer.failure(failure: mara.cli.Failure, json: bool) -> Answer { Answer
 /// The status of a trap outside a step, and of a panic in Rust.
 priv const DEFECT: u8 = 101
 
-/// Runs `operation`. The commands of the daemon run here, and every other operation in a step.
+/// What `mcp` starts its server with.
+priv fn server_settings(args: mara.cli.Args) -> mara.mcp.Settings {
+    mara.mcp.Settings { project: mara.cli.value_of(args, "project") }
+}
+
+/// Serves MCP on standard input and output until its input ends.
+// @mara implements REQ-CLI-MCP-PARITY
+priv fn serve(settings: mara.mcp.Settings) needs { mara.mcp.Operations, std.sys.Stdio, std.sys.Threads } fails { mara.cli.Failure } {
+    let session = mara.mcp.Session.new(engine.RELEASE, mara.cli.tools(settings.project.is_none()))
+    mara.mcp.serve(move session, settings) catch {
+        mara.mcp.SessionError { message } => fail mara.cli.Failure.io("the MCP session failed: $message")
+    }
+}
+
+/// Runs `operation`. The MCP server and the commands of the daemon run here, and every other operation
+/// in a step.
 priv fn run(operation: mara.cli.Operation, args: mara.cli.Args, json: bool, move caller: mara.daemon.Caller) -> Answer
     needs {
-        Steps, Hooks, mara.daemon.Handler, mara.daemon.Json, mara.daemon.C, std.os.Libc, std.sys.Clock, std.sys.Env,
-        std.sys.Process, std.sys.Signals, std.sys.Threads,
+        Steps, Memory, Hooks, mara.mcp.Operations, mara.daemon.Handler, mara.daemon.Json, mara.daemon.C, std.os.Libc,
+        std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Threads,
     }
 {
+    if operation.id == .Mcp {
+        // Its answers are written already.
+        return match (try serve(server_settings(args))) { .Ok(_) => Answer.text(""), .Err(failure) => Answer.failure(failure, false) }
+    }
     let cwd: Result<Vec<u8>, str> = match (try working_directory()) {
         .Ok(path) => .Ok(path)
         .Err(e) => .Err(mara.daemon.os_text(e.code))

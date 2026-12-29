@@ -121,8 +121,13 @@ node "$root/scripts/blood-resources.mjs" || exit 2
 # that glibc 2.35 refuses (ADR-PORT-TARGETS).
 export BLOOD_CPU=generic BLOOD_NO_RELR=1
 cd "$root/blood"
+# A fresh machine has none of the packages. Neither command changes the lock file, both check its
+# hashes, and the first, which is enough when all are there, uses no network.
+if [[ -n $lock && ${1:-} != pkg ]] && ! blood --frozen pkg fetch >/dev/null 2>&1 {lock}<&-; then
+    blood pkg fetch >&2 {lock}<&- || fail "cannot fetch the packages that the port needs"
+fi
 command=(blood --frozen "$@")
-# `pkg` alone may change the lock file or download a package.
+# `pkg` alone may change the lock file.
 if [[ ${1:-} == pkg ]]; then command=(blood "$@"); fi
 if [[ -z $lock ]]; then exec "${command[@]}"; fi
 

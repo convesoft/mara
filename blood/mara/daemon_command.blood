@@ -87,7 +87,7 @@ priv fn allowed_roots(paths: Vec<str>, cwd: Result<Vec<u8>, str>) -> Vec<str> ne
 // @mara implements REQ-FIRST-CALL-IN-PROCESS
 // @mara implements REQ-SAME-RESULT-ON-EVERY-HOST
 pub fn run_as_client(request: mara.daemon.Operation) -> Option<mara.daemon.Reply>
-    needs { Steps, mara.daemon.Json, mara.daemon.C, std.os.Libc, std.sys.Env, std.sys.Clock }
+    needs { Steps, Memory, mara.daemon.Json, mara.daemon.C, std.os.Libc, std.sys.Env, std.sys.Clock }
 {
     match mara.daemon.dispatch(request, mara.cli.work_counts()) {
         .Answered(reply) => return .Some(reply)
@@ -106,4 +106,4 @@ pub fn run_as_client(request: mara.daemon.Operation) -> Option<mara.daemon.Reply
 }
 
 /// Runs `request` in this process, in a step of its own.
-pub fn run_here(request: mara.daemon.Operation) -> Option<mara.daemon.Reply> needs { Steps, mara.daemon.C } { run_plan(request.pack()) }
+pub fn run_here(request: mara.daemon.Operation) -> Option<mara.daemon.Reply> needs { Steps, Memory } { run_plan(request.pack()) }

@@ -1,0 +1,72 @@
+/// What an edit writes, as a value that a host applies: `Basis` and `FileWrite` of
+/// `crates/mara/src/write.rs`, without the writing.
+namespace engine
+
+/// What a file that an edit writes held when the edit was computed.
+@derive(Copy, Eq, Show)
+pub enum Basis {
+    /// No file was there.
+    Absent
+    Contents(Version)
+}
+
+/// How a file differs from its basis, which refuses the edit.
+@derive(Eq, Show)
+pub enum Change {
+    Created
+    Removed
+    Changed
+    /// The host cannot tell, because it cannot read the file.
+    Unreadable(Unreadable)
+}
+
+/// What became of `basis` in what a host finds now. `.None` when a file is still absent or has the
+/// same contents, whatever its stat.
+pub fn Basis.change(basis: Basis, now: Observation) -> Option<Change> {
+    match now {
+        .Unreadable(why) => .Some(.Unreadable(why.clone()))
+        .Absent => if basis is .Absent { .None } else { .Some(.Removed) }
+        .File(file) => match basis {
+            .Absent => .Some(.Created)
+            .Contents(version) => if version.hash == file.version.hash { .None } else { .Some(.Changed) }
+        }
+    }
+}
+
+/// One file of an edit: where it is, what the edit was computed against, and its new contents.
+pub struct FileWrite {
+    pub path: str
+    pub basis: Basis
+    pub contents: std.bytes.Bytes
+}
+
+/// An edit has two contents for one file.
+@derive(Eq, Show)
+pub struct RepeatedWrite { pub path: str }
+
+/// The files that an edit writes, in the order in which a host replaces them, each once and with the
+/// basis that the host checks first.
+pub struct EditPlan {
+    priv writes: Vec<FileWrite>
+    priv paths: Set<str>
+}
+
+pub fn EditPlan.new() -> EditPlan { EditPlan { writes: [], paths: Set.new() } }
+
+// @mara implements ADR-PORT-ENGINE
+/// Adds `contents` for the file at `path`, computed from `snapshot`. A path that the snapshot does not
+/// hold, or whose file could not be read, has no basis, so it fails and leaves the plan as it was.
+pub fn EditPlan.write(mut plan: EditPlan, snapshot: FileSnapshot, path: str, move contents: std.bytes.Bytes)
+    fails { ReadError, RepeatedWrite } {
+    let .Some(found) = snapshot.find(path) else { fail ReadError.NotSupplied { path: path.clone() } }
+    let basis: Basis = match found {
+        .Absent => .Absent
+        .File(file) => .Contents(file.version)
+        .Unreadable(why) => fail ReadError.Unreadable { path: path.clone(), why: why.clone() }
+    }
+    if !plan.paths.insert(path.clone()) { fail RepeatedWrite { path: path.clone() } }
+    plan.writes.push(FileWrite { path: path.clone(), basis, contents })
+}
+
+/// The files to write, in order.
+pub fn EditPlan.writes(plan: EditPlan) -> [FileWrite] { plan.writes.view_of() }

@@ -3,7 +3,7 @@
 namespace fixture
 
 @export("fixture_main") pub fn entry(arguments: [u8]) -> i32 {
-    provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, mara.daemon.C, Steps, Json.Std, Handler.Test } {
+    provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, mara.Memory, mara.daemon.C, Steps, Json.Std, Handler.Test } {
         let hooks = mara.debug.hook_values(std.sys.Env.vars_bytes())
         std.sys.Process.ignore_sigpipe()
         match provide { mara.Hooks.Environment(move hooks) } { try command(words_in(arguments)) } {
@@ -32,7 +32,7 @@ priv fn words_in(arguments: [u8]) -> Vec<str> {
 
 priv fn command(all: Vec<str>) -> (str, i32)
     needs {
-        mara.daemon.Handler, mara.daemon.Json, mara.daemon.C, mara.Hooks, Steps, std.os.Libc, std.sys.Env, std.sys.Signals,
+        mara.daemon.Handler, mara.daemon.Json, mara.daemon.C, mara.Memory, mara.Hooks, Steps, std.os.Libc, std.sys.Env, std.sys.Signals,
         std.sys.Threads, std.sys.Clock, std.sys.Process, std.sys.Stdio,
     }
     fails { mara.daemon.Fault }

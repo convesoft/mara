@@ -1,0 +1,14 @@
+namespace probe
+
+/// `probe overflow` adds 1 to a full counter. `probe BYTE...` answers for the file with those bytes.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let words = std.os.args()
+    if words.len() == 1 && words[0] == "overflow" {
+        std.sys.Stdio.write_out("${overflow(1)}\n")?
+        return 0
+    }
+    let contents: Vec<u8> = []
+    for word in words { contents.push((std.num.parse_u64(word) ?? { return 2 }).to_u8()) }
+    std.sys.Stdio.write_out("${answer_number(contents)}\n${answer(contents)}\n")?
+    0
+}

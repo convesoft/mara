@@ -24,6 +24,10 @@ test "a request selects the project it names or the nearest above it" {
         assert find_root(bytes("/"), .Some(bytes(place(base, "a")))) == root
         // A named directory must be the root itself.
         assert find_root(bytes(place(base, "a")), .Some(bytes("b"))) is .None
+        // What the instructions of the MCP server tell apart.
+        assert select_project(bytes(place(base, "old/x")), .None) == .Some((.Legacy, bytes(place(base, "old"))))
+        assert select_project(bytes(place(base, "a")), .Some(bytes("b"))) == .Some((.Nothing, bytes(place(base, "a/b"))))
+        for start in ["linked/x", "missing"] { assert select_project(bytes(place(base, start)), .None) is .None }
         for start in ["old/x", "linked/x", "none", "missing"] { assert find_root(bytes(place(base, start)), .None) is .None }
     }
 }

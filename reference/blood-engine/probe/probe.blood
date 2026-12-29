@@ -1,0 +1,45 @@
+namespace probe
+
+/// Everything that the engine tells of a file with `contents`, beside a missing and an unreadable one.
+pub fn answer(contents: [u8]) -> str {
+    let work = engine.WorkCounts {}
+    let stat = engine.Stat { size: contents.len(), modified: .Some(1), changed: .None, device: 2, inode: 3 }
+    let given = engine.FileContents.new(std.bytes.Bytes.from_vec(std.slice.to_vec(contents)), stat, 4, mut work)
+    let refused = engine.Unreadable { code: "io-error", message: "cannot read locked.md" }
+    let files = engine.FileSnapshot.new([
+        engine.ObservedFile { path: "locked.md", found: .Unreadable(refused) },
+        engine.ObservedFile { path: "given.md", found: .File(given) },
+        engine.ObservedFile { path: "gone.md", found: .Absent },
+    ]) catch { why => return "$why" }
+    let lines = engine.LineIndex.new(contents)
+    let out = "${engine.Diagnostic.error("last-line", "given.md", lines.line(contents.len()), "ends here")}\n"
+    let plan = engine.EditPlan.new()
+    for path in ["given.md", "gone.md", "locked.md", "other.md"] {
+        let text = try { files.text(path)?.to_owned() } catch { why => "$why" }
+        let planned = try { plan.write(files, path, std.bytes.Bytes.new())?; "planned" } catch {
+            engine.RepeatedWrite { .. } => "repeated"
+            why => "$why"
+        }
+        out.push("$path: $text; $planned\n")
+    }
+    for write in plan.writes() { out.push("${write.path}: ${write.basis} ${write.basis.change(.Absent)}\n") }
+    for (name, count) in work.fields() { out.push("$name=$count ") }
+    out
+}
+
+/// A number that stands for `answer(contents)`, which is simple to pass out of WebAssembly.
+@export("probe_answer")
+pub fn answer_number(contents: [u8]) -> u64 {
+    let hash = std.hash.blake3(answer(contents))
+    let number: u64 = 0
+    for index in 0..7 { number = number * 256 + hash[index].to_u64() }
+    number
+}
+
+/// Adds `more` to a counter that holds the largest number.
+@export("probe_overflow")
+pub fn overflow(more: u64) -> u64 {
+    let work = engine.WorkCounts { parses: std.u64.MAX }
+    work.add(engine.WorkCounts { parses: more })
+    work.parses
+}

@@ -1,0 +1,8 @@
+/// Asks blood/predicates about the cases of reference/predicates.mjs, which copies it into a
+/// disposable workspace. It is no part of Mara.
+Package {
+    name: "predicateprobe"
+    entry: "predicateprobe.main"
+    deps: [Dep { name: "predicates", caps: [] }, Dep { name: "regex", source: .Blood }]
+    caps: [.Env, .Fs]
+}

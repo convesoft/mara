@@ -1,6 +1,6 @@
 ---
 title: A case with several places passes a test when Mara knows only one of them
-status: in-progress
+status: done
 type: bug
 tags:
   - test-results
@@ -10,6 +10,7 @@ related:
   - mara-eztx4n
 discovered_from: mara-eztx4n
 created_at: 2026-12-26T23:16:09Z
+closed_at: 2026-12-28T20:48:15Z
 ---
 
 **Outcome.** A case that could be a test in several files never gives its result to one of them only because Mara finds no test at the other places.
@@ -32,3 +33,5 @@ ADR-BLOOD-CASE-LOCATIONS keeps distinct locations within one reported attempt am
 In disposable projects, an unindexed source and a test the grammar misses both gave the other test a pass on c63a0547. Both now show `ambiguous` and fail the gate. The one-source controls pass. `dev checks` passed 1,110 nextest and 220 Vitest cases. `dev checks --variant performance` also passed all 49 enabled performance cases and both wasm checks.
 
 Both comparisons with f7e7369c report `unavailable`. The only changed scan input is the intended rule in `.mara/rules/results.dl`. Inspection of the two complete snapshots retained all 1,279 tests, 795 links, 194 items and 187 relations. The change adds three tests, nine checks and one decision. With that rule in both disposable copies the two comparison views are complete with no losses. The shipped template matches the project copy.
+
+Merged in #455 (a507931e).

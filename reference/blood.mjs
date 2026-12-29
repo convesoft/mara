@@ -7,8 +7,11 @@
 // concurrent builds. Check that release builds omit test hooks. Compare embedded texts with
 // Rust in blood-resources.mjs. Check in blood-program.mjs that a trap ends one request alone and
 // that an unfinished build leaves the last program. Include controls that must fail. Print one JSON array of rows
-// {id, expected, actual} and exit as `dev verify cli` does. The first run downloads one Blood
-// package.
+// {id, expected, actual} and exit as `dev verify cli` does. Each run downloads the packages of
+// the port, and the first one more.
+//
+// Needs Blood, Clang, Node.js, `cc`, Soufflé and the Rust build. Takes 45 s for 141 checks. Writes the
+// rows to target/verify/blood.json.
 //
 // @mara verifies ADR-PORT-BASELINE
 // @mara verifies ADR-PORT-HOOKS
@@ -19,7 +22,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import {
   Copy,
@@ -30,54 +32,69 @@ import {
   RESOURCES,
   run,
   usageOfPort,
+  verify,
 } from "./blood-copy.mjs";
 import { checkCalls, checkOptions, checkProgram } from "./blood-program.mjs";
 import { checkResources } from "./blood-resources.mjs";
-import { copyWorkspace } from "./blood-workspace.mjs";
+import { copyWorkspace, SANDBOX_SUITE } from "./blood-workspace.mjs";
 import { checkout } from "./support.mjs";
 
 /** The compiler that ADR-PORT-BASELINE names, and the commit of its release. */
 const PIN = "0.0.25";
 const UPSTREAM = "427981f4d5a53da52eaa1f70b75170bd23c2de46";
-const ROWS = path.join(checkout, "target/verify/blood.json");
 
 /** The tests of the engine's version line. */
 const VERSION_TESTS = ["engine/version_tests.blood"];
-/**
- * The files whose tests must all stay pure, so that Blood caches their verdicts, and how many tests
- * they hold at least. Tests of hosts belong in other files, because they run each time.
- */
-const PURE_TESTS = [
-  ...VERSION_TESTS,
-  "mara/cli/checks_tests.blood",
-  "mara/cli/daemon_tests.blood",
-  "mara/cli/parse_tests.blood",
-  "mara/cli/reply_tests.blood",
-  "mara/cli/served_tests.blood",
-  "mara/cli/tool_tests.blood",
-  "mara/daemon/build_tests.blood",
-  "mara/daemon/message_tests.blood",
-  "mara/daemon/pack_tests.blood",
-  "mara/daemon/state_tests.blood",
-  "mara/guide_tests.blood",
-  "mara/hooks_tests.blood",
-  "mara/program_tests.blood",
-  "mara/resources_tests.blood",
-];
-const PURE_COUNT = 63;
 const VERSION_TEST = "engine.the version line is one line with the name and the release";
+
+/** The tests that start Soufflé, and the one that builds the helper of the Rust suite to pass. */
+const SANDBOX_TESTS = ["mara/sandbox/confinement_tests.blood"];
+const SANDBOX_CONTROL = "mara.sandbox.the helper without an attempt passes";
+
+/**
+ * The files whose tests use the host. Blood runs them each time, as it does those that count steps
+ * with `std.perf`. The tests of every other file must stay pure, so that Blood caches their verdicts.
+ */
+const HOST_TESTS = [
+  ...SANDBOX_TESTS,
+  "mara/daemon/caller_tests.blood",
+  "mara/daemon/frame_tests.blood",
+  "mara/daemon/runtime_tests.blood",
+  "mara/daemon/system_tests.blood",
+  "mara/directory_tests.blood",
+  "mara/memory_tests.blood",
+];
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
 const counts = (report) => pick(report, "status", "executed", "cached", "failed", "refused");
-/** What became of the test that a change to the version line must break. */
-function versionTest({ choices, status }) {
-  const found = choices.find(({ name }) => name === VERSION_TEST);
-  if (!found) throw new Error(`no test has the name ${VERSION_TEST}`);
+/** What became of the test `test`. */
+function testNamed({ choices, status }, test) {
+  const found = choices.find(({ name }) => name === test);
+  if (!found) throw new Error(`no test has the name ${test}`);
   return { status, cached: found.cached, stop: found.observation?.stop };
 }
+/** What became of the test that a change to the version line must break. */
+const versionTest = (report) => testNamed(report, VERSION_TEST);
 const COLD = ["status", "failed", "refused", "skipped", "executed", "cached"];
 const UNPORTED = "mara: error[unavailable-operation]: this build in Blood does not run `";
 const BROKEN = { status: 1, cached: false, stop: "Failed" };
+
+/** The test files of `copy` that must stay pure, and how many tests they declare. */
+function pureTests(copy) {
+  const root = copy.file("blood");
+  const files = fs
+    .readdirSync(root, { recursive: true })
+    .filter((file) => file.endsWith("_tests.blood"))
+    .sort();
+  const missing = HOST_TESTS.filter((file) => !files.includes(file));
+  if (missing.length) throw new Error(`HOST_TESTS names no file: ${missing}`);
+  const text = (file) => fs.readFileSync(path.join(root, file), "utf8");
+  const pure = files.filter(
+    (file) => !HOST_TESTS.includes(file) && !/\bstd\.perf\./.test(text(file)),
+  );
+  const declared = pure.flatMap((file) => text(file).match(/^test "/gm) ?? []);
+  return { files: pure, count: declared.length };
+}
 
 const names = ({ choices }) => choices.map(({ name }) => name).sort();
 
@@ -97,7 +114,7 @@ const warmed = (before) => ({
   omitted: 0,
   passed: before.picked,
   sameTests: true,
-  enoughPure: true,
+  allPure: true,
   uncachedPure: [],
 });
 
@@ -111,12 +128,13 @@ const mostCached = ({ cached, picked }) => cached * 2 > picked;
 async function warmRun(copy, before) {
   const warm = await copy.test();
   // Blood reports no file for a test, so a run of the pure files alone names theirs.
-  const pure = names(await copy.test(PURE_TESTS));
+  const { files, count } = pureTests(copy);
+  const pure = names(await copy.test(files));
   const kept = new Set(names({ choices: warm.choices.filter(({ cached }) => cached) }));
   const kinds = {
     ...pick(warm, "status", "failed", "refused", "skipped", "omitted", "passed"),
     sameTests: JSON.stringify(names(warm)) === JSON.stringify(names(before)),
-    enoughPure: pure.length >= PURE_COUNT,
+    allPure: pure.length === count,
     uncachedPure: pure.filter((name) => !kept.has(name)),
   };
   return { kinds, warm };
@@ -351,6 +369,15 @@ test "${name} ${index}" {
     "inputs/ignored-tests",
     { status: 0, picked: picked * 2, mostCached: false },
     { ...pick(warm, "status", "picked"), mostCached: mostCached(warm) },
+  );
+
+  // The tests of the sandbox build the helper of their own copy.
+  const main = "int main(int argc, char **argv) {";
+  copy.edit(SANDBOX_SUITE, main, `${main} return 3;`);
+  source.row(
+    "inputs/changed-helper",
+    BROKEN,
+    testNamed(await copy.test(SANDBOX_TESTS), SANDBOX_CONTROL),
   );
 
   // A check that edits its copy must not reach a file outside through a link.
@@ -652,55 +679,49 @@ async function checkPackages(copy) {
   }
 }
 
-async function main() {
-  let temporary = process.env.TMPDIR;
-  if (!temporary) {
-    temporary = path.join(os.homedir(), ".tmp");
-    fs.mkdirSync(temporary, { recursive: true, mode: 0o700 });
-  }
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(temporary, "mara-blood-")));
-  let rows;
-  try {
-    // Side by side, each on a copy and a cache of its own.
-    const groups = [
-      checkCompiler,
-      checkInputs,
-      checkStore,
-      checkTurns,
-      checkVersion,
-      checkHooks,
-      checkCalls,
-      checkProgram,
-      checkOptions,
-      checkResources,
-      checkPackages,
-    ];
-    // All of them end before the copies go.
-    const finished = await Promise.allSettled(
-      groups.map(async (check) => {
-        const copy = new Copy(path.join(scratch, check.name), "first");
-        await check(copy);
-        return copy.rows;
-      }),
-    );
-    const broken = finished.find(({ status }) => status === "rejected");
-    if (broken) throw broken.reason;
-    rows = finished.flatMap(({ value }) => value);
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
-  const text = `[\n${rows.map((entry) => JSON.stringify(entry)).join(",\n")}\n]`;
-  fs.mkdirSync(path.dirname(ROWS), { recursive: true });
-  fs.writeFileSync(ROWS, `${text}\n`);
-  console.log(text);
-  const failed = rows.filter(
-    ({ expected, actual }) => JSON.stringify(expected) !== JSON.stringify(actual),
-  ).length;
-  console.error(`${rows.length - failed} of ${rows.length} checks pass; rows in ${ROWS}`);
-  if (failed) process.exitCode = 1;
+/** A machine without the packages of the port gets them, but only those that the lock file names. */
+async function checkFetch(copy) {
+  const lock = copy.file("blood/package.lock");
+  const text = fs.readFileSync(lock, "utf8");
+  // Git reaches no server through a proxy that is not there.
+  const offline = { https_proxy: "http://127.0.0.1:1" };
+  const check = async (cache, env = {}) => {
+    const BLOOD_PKG_CACHE = path.join(copy.scratch, cache);
+    const answer = await copy.blood(["check"], { BLOOD_PKG_CACHE, ...env });
+    return { ...answer, lock: fs.readFileSync(lock, "utf8") };
+  };
+  // The control: without it, the third row would not show that a full cache needs no network.
+  copy.row("fetch/offline", REFUSED, refusal(await check("empty", offline), "cannot fetch"));
+  const fresh = await check("packages");
+  copy.row(
+    "fetch/fresh",
+    { status: 0, lockKept: true },
+    { status: fresh.status, lockKept: fresh.lock === text },
+  );
+  copy.row("fetch/cached-offline", 0, (await check("packages", offline)).status);
+  const first = text.match(/hash: "blake3:(.)/);
+  if (!first) throw new Error("package.lock holds no hash");
+  const wrong = text.replace(first[0], `hash: "blake3:${first[1] === "0" ? "1" : "0"}`);
+  fs.writeFileSync(lock, wrong);
+  const refused = await check("wrong");
+  copy.row(
+    "fetch/wrong-hash",
+    { ...REFUSED, lockKept: true },
+    { ...refusal(refused, "hash mismatch"), lockKept: refused.lock === wrong },
+  );
 }
 
-main().catch((error) => {
-  console.error(`blood: ${error.message}`);
-  process.exitCode = 2;
-});
+verify("blood", [
+  checkCompiler,
+  checkInputs,
+  checkStore,
+  checkTurns,
+  checkVersion,
+  checkHooks,
+  checkCalls,
+  checkProgram,
+  checkOptions,
+  checkResources,
+  checkPackages,
+  checkFetch,
+]);

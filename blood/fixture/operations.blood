@@ -11,7 +11,7 @@ priv const RUN: u32 = 3
 
 /// Runs in the library's own call, so a trap ends the step alone.
 @export("fixture_step") pub fn step(which: u32, input: [u8]) -> u64 {
-    provide { mara.daemon.C, Json.Std, Registry.Test, std.os.Libc } {
+    provide { mara.Memory, Json.Std, Registry.Test, std.os.Libc } {
         let answer: Vec<u8> = match which {
             HEAD => {
                 let head = mara.daemon.read_head(input)
@@ -22,7 +22,7 @@ priv const RUN: u32 = 3
             PREPARE => prepared(input).pack()
             _ => ran(input).pack()
         }
-        mara.daemon.step_result(answer)
+        mara.step_result(answer)
     }
 }
 
@@ -34,8 +34,8 @@ priv fn holds(input: [u8], text: str) -> bool {
     false
 }
 
-priv fn contained(which: u32, input: [u8]) -> Option<Vec<u8>> needs { Steps, mara.daemon.C } {
-    mara.daemon.step_bytes(Steps.step(which, input))
+priv fn contained(which: u32, input: [u8]) -> Option<Vec<u8>> needs { Steps, mara.Memory } {
+    mara.step_bytes(Steps.step(which, input))
 }
 
 /// The JSON reader of std. Mara provides the engine's.
@@ -130,7 +130,7 @@ priv fn make(root: [u8]) needs { mara.daemon.Requester, mara.daemon.C, std.os.Li
 }
 
 /// Runs a plan. What waits or owns something runs here, and what can trap in a step.
-pub fn run(plan: Plan) -> mara.daemon.Outcome needs { Steps, mara.daemon.C, std.os.Libc, std.sys.Clock } {
+pub fn run(plan: Plan) -> mara.daemon.Outcome needs { Steps, mara.Memory, mara.daemon.C, std.os.Libc, std.sys.Clock } {
     match plan.word {
         // The argument is the time in milliseconds.
         "sleep" => std.sys.Clock.sleep(std.time.millis(number_in(plan.argument)))
@@ -167,7 +167,7 @@ priv fn evaluate(plan: Plan, evaluations: mara.daemon.Evaluations) -> mara.daemo
     .Done(reply("cancelled", 1))
 }
 
-pub layer Handler.Test: mara.daemon.Handler needs { Steps, mara.daemon.C, std.os.Libc, std.sys.Clock } {
+pub layer Handler.Test: mara.daemon.Handler needs { Steps, mara.Memory, mara.daemon.C, std.os.Libc, std.sys.Clock } {
     fn head(frame: [u8]) -> Option<mara.daemon.Head> { (try mara.daemon.Head.unpack(contained(HEAD, frame)?)).ok() }
     fn prepare(frame: [u8]) -> Option<mara.daemon.Prepared> { (try mara.daemon.Prepared.unpack(contained(PREPARE, frame)?)).ok() }
     fn run(plan: [u8], evaluations: mara.daemon.Evaluations) -> mara.daemon.Outcome {

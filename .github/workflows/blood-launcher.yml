@@ -1,0 +1,87 @@
+# Runs the tests of the Blood launcher, which starts the real Soufflé in its sandbox
+# (ADR-PORT-SANDBOX), on the native kernels of both Linux architectures. It proves the launcher
+# alone: no Blood `mara` evaluates a program yet. It publishes nothing, and ci.yml keeps the required
+# checks.
+name: Blood launcher
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # What the tests, the launcher and the build of Soufflé read.
+    paths:
+      - blood/**
+      - scripts/blood*
+      - Cargo.toml
+      - crates/mara/src/rules/sandbox/**
+      - crates/mara/src/rules/sandbox.rs
+      - souffle/**
+      - .github/actions/install-blood/**
+      - .github/scripts/check-blood-launcher.mjs
+      - .github/workflows/blood-launcher.yml
+
+permissions:
+  contents: read
+
+# As in ci.yml: a newer run of a pull request cancels the older, and each push has its own result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  launcher:
+    name: Blood launcher (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            machine: x86_64
+          - os: ubuntu-22.04-arm
+            machine: aarch64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      MACHINE: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The sandbox needs both. Without them no test may pass or be left out.
+      - name: Require the architecture, Landlock and seccomp
+        run: |
+          uname -srm
+          [[ "$(uname -m)" == "$MACHINE" ]]
+          modules=$(cat /sys/kernel/security/lsm)
+          echo "$modules"
+          [[ ",$modules," == *,landlock,* ]] || { echo "this kernel has no Landlock" >&2; exit 1; }
+          grep -E '^Seccomp(_filters)?:' /proc/self/status
+
+      # The Node of .github/actions/setup, for scripts/blood and the check of the report.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "^26.1.0"
+          package-manager-cache: false
+      - uses: ./.github/actions/install-blood
+
+      # The entry that checks.yml saves. Without one, the next step builds Soufflé.
+      - name: Restore Soufflé
+        uses: actions/cache/restore@v6
+        with:
+          path: target/souffle-2.5
+          key: souffle-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('souffle/build.sh', 'souffle/records.patch') }}
+      - run: souffle/cached.sh native
+
+      # In a store that starts empty, so that no verdict is reused.
+      - name: Test the launcher
+        run: |
+          status=0
+          scripts/blood --json test mara/sandbox > "$RUNNER_TEMP/launcher.json" || status=$?
+          node .github/scripts/check-blood-launcher.mjs "$RUNNER_TEMP/launcher.json" "$MACHINE"
+          exit "$status"
+
+      - name: Check that no test changed the tree
+        run: |
+          status=$(git status --porcelain)
+          test -z "$status" || { echo "$status"; exit 1; }

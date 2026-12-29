@@ -46,6 +46,11 @@ needs = ["checks"]
 needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
 run = "node reference/cli.mjs {args}"
 
+[task.verify.variant.engine]
+run = "node reference/blood-engine.mjs {args}"
+[task.verify.variant.predicates]
+run = "node reference/predicates.mjs {args}"
+
 [task.verify.variant.writes]
 run = "node .agents/skills/verify-writes/check.mjs {args}"
 
@@ -59,6 +64,7 @@ run = "scripts/blood program release -o ../target/blood/release/mara {args}"
 weight = "light"
 
 [task.blood.variant.test]
+needs = [{ project = "souffle", task = "native" }]
 run = "scripts/blood test {args}"
 weight = "light"
 
@@ -68,13 +74,18 @@ weight = "light"
 
 # The workspace of the port, on disposable copies.
 [task.verify.variant.blood]
-needs = [{ project = "crates", task = "build" }]
+needs = [{ project = "crates", task = "build" }, { project = "souffle", task = "native" }]
 run = "node reference/blood.mjs {args}"
 
 # The command line and the tools of the port, beside those of Rust.
 [task.verify.variant.blood-cli]
 needs = [{ project = "crates", task = "build" }]
 run = "node reference/blood-cli.mjs {args}"
+
+# The MCP server of the port, beside that of Rust.
+[task.verify.variant.mcp]
+needs = [{ project = "crates", task = "build" }]
+run = "node reference/mcp.mjs {args}"
 
 # The daemon of the port as processes, beside that of Rust.
 [task.verify.variant.daemon]

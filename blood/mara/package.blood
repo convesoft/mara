@@ -4,11 +4,18 @@ Package {
     name: "mara"
     deps: [Dep { name: "engine", caps: [] }]
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
-    // `mara.daemon` is a Unix server: std has no fork, session, umask or byte-named socket.
     ffi: Ffi {
-        symbols: ["mara_main", "mara_step", "_exit", "bind", "chdir", "chmod", "connect", "dup2", "fork", "free", "ftruncate", "getxattr",
-            "malloc", "memcpy", "pipe", "posix_spawn", "posix_spawn_file_actions_addopen",
-            "posix_spawn_file_actions_destroy", "posix_spawn_file_actions_init", "posix_spawnattr_destroy",
-            "posix_spawnattr_init", "posix_spawnattr_setflags", "setsid", "umask", "waitpid"]
+        // The first line is of the program and its steps. `mara.daemon` is a Unix server: std has no fork,
+        // session, umask or byte-named socket. `prctl` and `memchr` are for the tests of sandbox/, which
+        // refuse a call on their own thread.
+        symbols: [
+            "mara_main", "mara_step", "blood_last_trap_msg", "free", "malloc", "memcpy",
+            "_exit", "bind", "chdir", "chmod", "connect", "dup2", "fork", "ftruncate", "getxattr", "pipe", "posix_spawn",
+            "posix_spawn_file_actions_addopen", "posix_spawn_file_actions_destroy", "posix_spawn_file_actions_init",
+            "posix_spawnattr_destroy", "posix_spawnattr_init", "posix_spawnattr_setflags", "posix_spawnattr_setsigdefault",
+            "setsid", "umask", "waitpid",
+            "mara_sandbox_*", "prctl", "memchr"
+        ]
+        linux: Link { c_sources: ["sandbox/launch.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
     }
 }

@@ -3,9 +3,9 @@
 /// The daemon's threads own everything that a failure could strand: the connection, the shared state
 /// and the threads. The owner of the operations provides a `Handler`. Whatever can trap there, such as
 /// reading a request, runs in a step: an exported function of the owner's own library that it calls
-/// through C, with bytes and numbers only. `step_result` ends a step and `step_bytes` reads it. A step
-/// that trapped gives `.None`, and counts as failed whatever it did before. A step holds no lock,
-/// descriptor or process of the daemon.
+/// through C, with bytes and numbers only, as `mara.step_result` describes. A step that trapped gives
+/// `.None`, and counts as failed whatever it did before. A step holds no lock, descriptor or process of
+/// the daemon.
 namespace mara.daemon
 
 /// Runs operations in the daemon's process. The layer has no state, since threads that outlive its
@@ -61,28 +61,6 @@ pub fn Evaluations.release(move e: Evaluations) {
     let Evaluations { state, bell } = move e
     std.sync.Sink.release(move bell)
     Shared.release_mutex(move state)
-}
-
-/// Ends a step: copies `answer` into memory of C, after its length. The last thing that a step does,
-/// since nothing after it may trap. 0, as after a trap, when there is no memory.
-pub fn step_result(answer: [u8]) -> u64 needs { C } {
-    let out = std.bytes.Bytes.with_capacity(answer.len + 8)
-    out.push_u64_le(answer.len)
-    out.push_bytes(answer)
-    let at = C.malloc(out.len())
-    if at != 0 { let _ = C.put(at, out.view_of(), out.len()) }
-    at
-}
-
-/// The answer of a step that gave `at`, which this frees. `.None` when it trapped.
-pub fn step_bytes(at: u64) -> Option<Vec<u8>> needs { C } {
-    if at == 0 { return .None }
-    let length: u64 = 0
-    let _ = C.length(mut length, at, 8)
-    let out = Vec.filled<u8>(length, 0u8)
-    if length > 0 { let _ = C.take(mut out.items.slice_mut(0, length), at + 8, length) }
-    C.free(at)
-    .Some(out)
 }
 
 priv fn push_optional(mut p: Packer, value: Option<Vec<u8>>) {

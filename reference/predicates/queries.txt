@@ -1,0 +1,61 @@
+=== empty
+=== only a comment
+; nothing
+=== an unknown node
+(class_definition) @definition.class
+
+(no_such_node) @definition.function
+=== an unknown node with letters of another script
+(nœud_é) @definition.function
+=== an unknown field
+(function_definition nom: (identifier) @name) @definition.function
+=== an unknown token
+(module "no\"such") @definition.function
+=== an unknown token and a backslash
+(module "no\\such") @definition.function
+=== an unknown capture
+((identifier) @name
+ (#eq? @nom-propre "x"))
+=== an impossible pattern
+(module (identifier) @name) @definition.function
+=== a parenthesis too few
+(class_definition name: (identifier) @name
+=== a parenthesis too many
+(class_definition name: (identifier) @name) @definition.class)
+=== a syntax error in a later line
+(class_definition) @a
+
+  (function_definition ] @b
+=== a syntax error in a later line, CRLF
+(class_definition) @a
+
+  (function_definition ] @b
+(module) @c
+=== an unknown node, CRLF
+(class_definition) @a
+
+(module) @c
+(no_such_node) @b
+(module) @d
+=== a predicate fault, CRLF
+; é
+(class_definition) @a
+
+((function_definition name: (identifier) @name)
+ (#eq? @name)) @b
+=== a predicate fault in the second pattern of a line
+(class_definition) @a (module) @c
+
+  ((function_definition name: (identifier) @name) @b (#match? @name "("))
+=== a test pattern after a plain one with an unknown predicate
+((identifier) @x (#lua-match? @x "a"))
+((class_definition name: (identifier) @test.name) @test.definition)
+=== a namespace pattern with an unknown predicate
+((function_definition name: (identifier) @namespace.name) @namespace.definition (#has-ancestor? @namespace.name class_definition))
+=== two test patterns with unknown predicates
+((function_definition name: (identifier) @test.name) @test.definition (#is? local))
+((class_definition name: (identifier) @test.name) @test.definition (#first? @test.name))
+=== alternatives with captures that only one of them has
+([(function_definition name: (identifier) @one) (class_definition name: (identifier) @two)] @definition.any (#not-eq? @one "a") (#eq? @two "b"))
+=== siblings in a list
+((module (decorated_definition (decorator (identifier) @many)+ )+ @definition.all) (#any-of? @many "a" "b" "c"))

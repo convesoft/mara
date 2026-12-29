@@ -14,11 +14,15 @@ priv const HEAD: u32 = 1
 priv const PREPARE: u32 = 2
 /// Runs one operation.
 priv const RUN: u32 = 3
+/// Answers a call of an MCP client.
+pub const CALL: u32 = 4
+/// Writes the instructions of the MCP server.
+pub const GUIDE: u32 = 5
 
 /// What a step does with `input`, to the address of its answer.
-pub fn answer_step(which: u32, input: [u8]) -> u64 needs { mara.daemon.C } {
+pub fn answer_step(which: u32, input: [u8]) -> u64 needs { Memory } {
     provide { Json.Engine, mara.cli.Registry.Table } {
-        mara.daemon.step_result(match which {
+        step_result(match which {
             HEAD => mara.daemon.read_head(input).pack()
             PREPARE => (match (try mara.daemon.read_operation(input)) {
                 .Ok(operation) => mara.daemon.Prepared.Ready { root: .None, plan: operation.pack() }
@@ -29,6 +33,8 @@ pub fn answer_step(which: u32, input: [u8]) -> u64 needs { mara.daemon.C } {
                 let request = mara.daemon.Operation.unpack(input) catch { mara.daemon.BadPack { .. } => return 0 }
                 mara.cli.run_request(request).pack()
             }
+            CALL => mara.mcp.answer_call(input)
+            GUIDE => mara.mcp.guide(input)
             _ => return 0
         })
     }
@@ -41,19 +47,19 @@ pub layer Json.Engine: mara.daemon.Json {
     }
 }
 
-priv fn contained(which: u32, input: [u8]) -> Option<Vec<u8>> needs { Steps, mara.daemon.C } {
-    mara.daemon.step_bytes(Steps.step(which, input))
+priv fn contained(which: u32, input: [u8]) -> Option<Vec<u8>> needs { Steps, Memory } {
+    step_bytes(Steps.step(which, input))
 }
 
 /// Runs a packed request. Its process does this, and so does the daemon.
-priv fn run_plan(plan: [u8]) -> Option<mara.daemon.Reply> needs { Steps, mara.daemon.C } {
+priv fn run_plan(plan: [u8]) -> Option<mara.daemon.Reply> needs { Steps, Memory } {
     (try mara.daemon.Reply.unpack(contained(RUN, plan)?)).ok()
 }
 
 /// The operations of Mara, as the daemon runs them. It keeps nothing between requests yet: `open` and
 /// `forget` are for the caches of a session.
 // @mara implements REQ-SAME-RESULT-ON-EVERY-HOST
-pub layer Handler.Mara: mara.daemon.Handler needs { Steps, mara.daemon.C, mara.daemon.Json, std.os.Libc } {
+pub layer Handler.Mara: mara.daemon.Handler needs { Steps, Memory, mara.daemon.Json, std.os.Libc } {
     fn head(frame: [u8]) -> Option<mara.daemon.Head> { (try mara.daemon.Head.unpack(contained(HEAD, frame)?)).ok() }
     fn prepare(frame: [u8]) -> Option<mara.daemon.Prepared> {
         let answer = contained(PREPARE, frame)?

@@ -21,11 +21,3 @@ test "a request without a version has no known one" {
     let head = Head.unpack(Head.Request { version: .None, build: .None, name: .None, write: false }.pack())?
     assert head is .Request { version, .. } && version != .Some(PROTOCOL_VERSION)
 }
-
-test "a step's memory crosses C, and a trapped step has none" {
-    provide { C } {
-        assert step_bytes(step_result([1, 2, 3])) == .Some([1, 2, 3])
-        assert step_bytes(step_result([])) == .Some([])
-        assert step_bytes(0) is .None
-    }
-}

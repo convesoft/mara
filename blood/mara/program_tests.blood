@@ -67,6 +67,17 @@ test "no operation of the table answers before it is ported" {
     }
 }
 
+// @mara verifies REQ-CLI-MCP-PARITY
+test "mcp starts a server for the project of its option" {
+    for (line, project) in [("mcp", Option<str>.None), ("--no-daemon mcp --format json", .None), ("mcp --project a/b", .Some("a/b"))] {
+        match read(line.split_whitespace()) {
+            .Asked { operation, args, .. } => { assert operation.id == .Mcp && server_settings(args).project == project }
+            .Answered(_) => { assert false }
+        }
+    }
+    assert answer("mcp x").status == 2
+}
+
 test "arguments keep every byte, and empty ones count" {
     assert split_arguments([]).is_empty()
     let arguments = split_arguments([0, 255, 10, 0, 'a', 0, 0])

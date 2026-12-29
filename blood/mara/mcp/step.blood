@@ -1,0 +1,39 @@
+/// What a step of the server gives its supervisor: a worker thread, or the thread that reads for the
+/// instructions. `mara.step_result` describes the boundary.
+namespace mara.mcp
+
+/// How a call ended.
+pub enum Outcome {
+    Done { reply: mara.cli.Reply }
+    /// A step trapped, for this reason. Nothing that it did counts.
+    Stopped { reason: str }
+}
+
+/// The text for a client that opens a session, or why there is none to give.
+pub enum Guide {
+    Ready { text: Option<str> }
+    Stopped { reason: str }
+}
+
+/// The reply as the bytes that a step answers.
+priv fn pack(r: mara.cli.Reply) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(r.text.len() + 2)
+    out.push_byte(if r.failed { 1 } else { 0 })
+    out.push_byte(r.status)
+    out.push_str(r.text)
+    out
+}
+
+/// The outcome of a step that ends with `mara.step_result(pack(reply))` and gave `at`.
+// @mara implements ADR-PORT-CALLS
+pub fn Outcome.of_step(at: u64) -> Outcome needs { mara.Memory } {
+    let .Some(bytes) = mara.step_bytes(at) else { return .Stopped { reason: mara.step_failure() } }
+    unpack(bytes)
+}
+
+/// The reply that `pack` wrote.
+priv fn unpack(bytes: [u8]) -> Outcome {
+    if bytes.len() < 2 || bytes[0] > 1 { return .Stopped { reason: "it gave no reply" } }
+    let text = std.text.from_utf8_slice(bytes[2..bytes.len()]) catch { std.Malformed { .. } => return .Stopped { reason: "its reply is not UTF-8" } }
+    .Done { reply: mara.cli.Reply { text, failed: bytes[0] == 1, status: bytes[1] } }
+}

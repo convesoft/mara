@@ -68,16 +68,21 @@ pub fn request_of(operation: Operation, args: Args, move cwd: Vec<u8>, move call
     }
 }
 
-/// Runs `request` and gives its reply. Every host ends here, so that each gives the same bytes. An
-/// operation that is not ported is refused by its name, so none can answer for another.
+/// Runs `operation`. Every host ends here, so that each gives the same bytes. An operation that is not
+/// ported is refused by its name, so none can answer for another.
+pub fn run_operation(operation: Operation, args: Args) -> Response fails { Failure } {
+    args.check_options(operation)?
+    fail Failure.not_ported(operation)
+}
+
+/// Runs `request` and gives its reply, for the command line and for the daemon.
 pub fn run_request(request: mara.daemon.Operation) -> mara.daemon.Reply {
     let outcome: Result<Response, Failure> = try {
         let .Some(operation) = find_operation(request.words) else {
             fail Failure.usage("unknown operation `${std.text.join(request.words, " ")}`")
         }
         let args = Args { options: given_of(request.options), arguments: request.arguments.clone() }
-        args.check_options(operation)?
-        fail Failure.not_ported(operation)
+        run_operation(operation, args)?
     }
     let reply = Reply.new(outcome, request.json)
     mara.daemon.Reply {

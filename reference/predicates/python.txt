@@ -1,0 +1,29 @@
+@a
+@b
+def b() -> a:
+    pass
+
+@b
+@b
+def b() -> b:
+    pass
+
+@c
+def c():
+    pass
+
+def d():
+    pass
+
+def a() -> a:
+    pass
+
+@a
+@c
+@b
+def test_été() -> test_x:
+    pass
+
+@test_x
+def test_x():
+    pass  # caf�

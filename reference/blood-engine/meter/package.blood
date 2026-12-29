@@ -1,0 +1,15 @@
+/// Test-only: counts the live heap bytes of its process, for reference/blood-engine.mjs, which copies
+/// it beside the engine. Nothing that ships may depend on it, because meter.c replaces the allocator
+/// of whatever links it.
+Package {
+    name: "meter"
+    caps: []
+    deps: [Dep { name: "engine", caps: [] }]
+    ffi: Ffi {
+        symbols: ["meter_*"]
+        linux: Link {
+            c_sources: ["meter.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"]
+        }
+    }
+}
