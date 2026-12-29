@@ -1,0 +1,184 @@
+/// The typed parameters whose form decides how rmcp reads a request. Serde derives those readers, so
+/// here too a structure is an object without a repeated field, or a list of all of its fields in
+/// order, and a field that may be left out may be null.
+namespace mara.mcp
+
+/// Where `v` holds each of the fields `names`, or nothing when it has not the form of a structure.
+priv fn fields(v: std.json.Value, names: [str]) -> Option<Vec<Option<u64>>> {
+    match v {
+        .List { items } => {
+            if items.len() != names.len() { return .None }
+            .Some([.Some(i) for i in 0..names.len()])
+        },
+        .Object { keys, .. } => {
+            let found = Vec.filled<Option<u64>>(names.len(), .None)
+            for i in 0..keys.len() {
+                for n in 0..names.len() {
+                    if keys.get(i) == names[n] {
+                        if found[n].is_some() { return .None }
+                        found[n] = .Some(i)
+                    }
+                }
+            }
+            .Some(found)
+        },
+        _ => .None,
+    }
+}
+
+/// The field at `at`, unless it is left out or null.
+priv fn field(v: std.json.Value, at: Option<u64>) -> Option<view std.json.Value> {
+    let .Some(i) = at else { return .None }
+    match v {
+        .List { items } => if items.get(i).is_null() { .None } else { .Some(items.get(i)) },
+        .Object { values, .. } => if values.get(i).is_null() { .None } else { .Some(values.get(i)) },
+        _ => .None,
+    }
+}
+
+priv fn required(v: std.json.Value, at: Option<u64>, form: fn(std.json.Value) -> bool) -> bool {
+    if field(v, at) is .Some(value) { form(value) } else { false }
+}
+
+priv fn optional(v: std.json.Value, at: Option<u64>, form: fn(std.json.Value) -> bool) -> bool {
+    if field(v, at) is .Some(value) { form(value) } else { true }
+}
+
+priv fn is_text(v: std.json.Value) -> bool { v.is_str() }
+priv fn is_flag(v: std.json.Value) -> bool { v.is_bool() }
+priv fn is_object(v: std.json.Value) -> bool { v.is_object() }
+
+/// Whether `v` is an object whose values all have `form`.
+priv fn is_map_of(v: std.json.Value, form: fn(std.json.Value) -> bool) -> bool {
+    let .Object { values, .. } = v else { return false }
+    for i in 0..values.len() { if !form(values.get(i)) { return false } }
+    true
+}
+priv fn is_map_of_objects(v: std.json.Value) -> bool { is_map_of(v, is_object) }
+priv fn is_map_of_texts(v: std.json.Value) -> bool { is_map_of(v, is_text) }
+
+priv fn is_list_of(v: std.json.Value, form: fn(std.json.Value) -> bool) -> bool {
+    let .List { items } = v else { return false }
+    for i in 0..items.len() { if !form(items.get(i)) { return false } }
+    true
+}
+priv fn is_list_of_texts(v: std.json.Value) -> bool { is_list_of(v, is_text) }
+
+/// The capabilities that a client names in `initialize` or in the metadata of a request.
+priv fn is_client_capabilities(v: std.json.Value) -> bool {
+    let .Some(at) = fields(v, ["experimental", "extensions", "roots", "sampling", "elicitation"]) else { return false }
+    optional(v, at[0], is_map_of_objects) && optional(v, at[1], is_map_of_objects) && optional(v, at[2], is_roots)
+        && optional(v, at[3], is_sampling) && optional(v, at[4], is_elicitation)
+}
+priv fn is_roots(v: std.json.Value) -> bool {
+    let .Some(at) = fields(v, ["listChanged"]) else { return false }
+    optional(v, at[0], is_flag)
+}
+priv fn is_sampling(v: std.json.Value) -> bool {
+    let .Some(at) = fields(v, ["tools", "context"]) else { return false }
+    optional(v, at[0], is_object) && optional(v, at[1], is_object)
+}
+priv fn is_elicitation(v: std.json.Value) -> bool {
+    let .Some(at) = fields(v, ["form", "url"]) else { return false }
+    optional(v, at[0], is_form_elicitation) && optional(v, at[1], is_url_elicitation)
+}
+priv fn is_form_elicitation(v: std.json.Value) -> bool {
+    let .Some(at) = fields(v, ["schemaValidation"]) else { return false }
+    optional(v, at[0], is_flag)
+}
+priv fn is_url_elicitation(v: std.json.Value) -> bool { fields(v, []).is_some() }
+
+/// The name and version of a client.
+priv fn is_implementation(v: std.json.Value) -> bool {
+    let .Some(at) = fields(v, ["name", "title", "version", "description", "icons", "websiteUrl"]) else { return false }
+    required(v, at[0], is_text) && optional(v, at[1], is_text) && required(v, at[2], is_text)
+        && optional(v, at[3], is_text) && optional(v, at[4], is_list_of_icons) && optional(v, at[5], is_text)
+}
+priv fn is_list_of_icons(v: std.json.Value) -> bool { is_list_of(v, is_icon) }
+priv fn is_icon(v: std.json.Value) -> bool {
+    let .Some(at) = fields(v, ["src", "mimeType", "sizes", "theme"]) else { return false }
+    required(v, at[0], is_text) && optional(v, at[1], is_text) && optional(v, at[2], is_list_of_texts)
+        && optional(v, at[3], is_theme)
+}
+priv fn is_theme(v: std.json.Value) -> bool {
+    if v.as_str_view() is .Some(name) { return name == "light" || name == "dark" }
+    // serde also reads a variant without fields from an object with its name and nothing in it.
+    let .Object { keys, values } = v else { return false }
+    if keys.len() != 1 || (keys.get(0) != "light" && keys.get(0) != "dark") { return false }
+    match values.get(0) {
+        .Null => true,
+        .Object { keys: inner, .. } => inner.len() == 0,
+        _ => false,
+    }
+}
+
+/// The version that the parameters of `initialize` ask for, when they have their form.
+priv fn requested_version(params: std.json.Value) -> Option<str> {
+    let .Some(at) = fields(params, ["protocolVersion", "capabilities", "clientInfo"]) else { return .None }
+    if !required(params, at[1], is_client_capabilities) || !required(params, at[2], is_implementation) { return .None }
+    let .Some(version) = field(params, at[0]) else { return .None }
+    version.as_str()
+}
+
+/// Whether `params` are those of `completion/complete`.
+priv fn is_completion(params: std.json.Value) -> bool {
+    let .Some(at) = fields(params, ["ref", "argument", "context"]) else { return false }
+    required(params, at[0], is_reference) && required(params, at[1], is_completed_argument)
+        && optional(params, at[2], is_completion_context)
+}
+/// A prompt or a resource, by a tag that serde also reads as the number of the variant. In a list the
+/// tag comes first and the fields of the variant follow.
+priv fn is_reference(v: std.json.Value) -> bool {
+    match v {
+        .List { items } => {
+            if items.len() == 0 { return false }
+            match reference_kind(items.get(0)) {
+                .Some(.Prompt) => items.len() == 3 && items.get(1).is_str() && (items.get(2).is_null() || items.get(2).is_str()),
+                .Some(.Resource) => items.len() == 2 && items.get(1).is_str(),
+                .None => false,
+            }
+        },
+        .Object { .. } => {
+            let .Some(tag) = fields(v, ["type"]) else { return false }
+            let .Some(name) = field(v, tag[0]) else { return false }
+            match reference_kind(name) {
+                .Some(.Prompt) => {
+                    let .Some(at) = fields(v, ["name", "title"]) else { return false }
+                    required(v, at[0], is_text) && optional(v, at[1], is_text)
+                },
+                .Some(.Resource) => {
+                    let .Some(at) = fields(v, ["uri"]) else { return false }
+                    required(v, at[0], is_text)
+                },
+                .None => false,
+            }
+        },
+        _ => false,
+    }
+}
+
+@derive(Copy)
+priv enum ReferenceKind { Resource, Prompt }
+
+priv fn reference_kind(tag: std.json.Value) -> Option<ReferenceKind> {
+    if tag.as_str_view() is .Some(name) {
+        return match name {
+            "ref/resource" => .Some(.Resource),
+            "ref/prompt" => .Some(.Prompt),
+            _ => .None,
+        }
+    }
+    match std.json.encode(tag) {
+        "0" => .Some(.Resource),
+        "1" => .Some(.Prompt),
+        _ => .None,
+    }
+}
+priv fn is_completed_argument(v: std.json.Value) -> bool {
+    let .Some(at) = fields(v, ["name", "value"]) else { return false }
+    required(v, at[0], is_text) && required(v, at[1], is_text)
+}
+priv fn is_completion_context(v: std.json.Value) -> bool {
+    let .Some(at) = fields(v, ["arguments"]) else { return false }
+    optional(v, at[0], is_map_of_texts)
+}

@@ -1,0 +1,61 @@
+namespace mara.daemon
+
+test "a path is shown with one mark for each part that is no UTF-8" {
+    assert shown(bytes("/a/é")) == "/a/é"
+    assert shown([47, 0xff, 0xfe, 97]) == "/\u{fffd}\u{fffd}a"
+    // A sequence cut short is one part, and so is each byte that starts none.
+    assert shown([0xe2, 0x82, 97]) == "\u{fffd}a"
+    assert shown([0xed, 0xa0, 0x80]) == "\u{fffd}\u{fffd}\u{fffd}"
+    assert shown([0xf0, 0x9f, 0x98]) == "\u{fffd}"
+}
+
+test "a relative path is resolved in its directory" {
+    assert resolved(bytes("/a"), bytes("b")) == bytes("/a/b")
+    assert resolved(bytes("/"), bytes("b")) == bytes("/b")
+    assert resolved(bytes("/a"), bytes("/b")) == bytes("/b")
+}
+
+test "a socket address holds the path's bytes and refuses one that is too long" {
+    let (address, length) = address_of([47, 0xff])?
+    assert length == 5
+    assert address.bytes[0] == 1 && address.bytes[2] == 47 && address.bytes[3] == 0xff && address.bytes[4] == 0
+    assert (try address_of(Vec.filled<u8>(107, 47))).is_ok()
+    assert (try address_of(Vec.filled<u8>(108, 47))).is_err()
+}
+
+test "a spawned process gets its arguments and environment byte for byte, and is reaped" {
+    provide { std.sys.Host, std.os.Libc, C, mara.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("mara-spawn")?
+        defer std.r#test.TempDir.close(move dir)?
+        let value = bytes("VALUE=a")
+        value.push(0xff)
+        let file = dir.join("out")?
+        let script = "printf '%s ' \"$$VALUE\" \"$$1\" > \"$$2\"; [ \"$$(cut -d' ' -f5 \"/proc/$$$$/stat\")\" = $$$$ ] && readlink /proc/self/fd/0 >> \"$$2\""
+        let pid = spawn([bytes("/bin/sh"), bytes("-c"), bytes(script), bytes("sh"), [0xfe], bytes(file)], [move value, bytes("PATH=/usr/bin:/bin")])?
+        let started = Starting { pid }
+        let end = now() + 10 * SECOND
+        while !started.reap() && now() < end { pause(5) }
+        assert started.reap()
+        assert std.sys.Fs.read(file)? == [97, 0xff, 32, 0xfe, 32, 47, 100, 101, 118, 47, 110, 117, 108, 108, 10]
+        assert (try spawn([bytes(dir.path())], [])) is .Err(std.os.Errno { code: 13 })
+    }
+}
+
+/// `exec` keeps an ignored signal ignored, and this process ignores SIGPIPE.
+test "a spawned process has the default action for a closed pipe" {
+    provide { std.sys.Host, std.os.Libc, C, mara.Memory } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("mara-spawn")?
+        defer std.r#test.TempDir.close(move dir)?
+        let file = dir.join("out")?
+        // The mask of ignored signals in hexadecimal. SIGPIPE is the lowest bit of its fourth digit from the end.
+        let script = "while read -r name mask; do [ \"$$name\" = SigIgn: ] && echo \"$$mask\" > \"$$1\"; done < \"/proc/$$$$/status\""
+        let pid = spawn([bytes("/bin/sh"), bytes("-c"), bytes(script), bytes("sh"), bytes(file)], [])?
+        let started = Starting { pid }
+        let end = now() + 10 * SECOND
+        while !started.reap() && now() < end { pause(5) }
+        let mask = std.sys.Fs.read_text(file)?.trim().clone()
+        assert mask.len() == 16
+        assert "02468ace".contains(mask[12..13])
+    }
+}

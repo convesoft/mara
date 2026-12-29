@@ -1,0 +1,233 @@
+/// The boundary to whoever runs the operations (`ADR-PORT-CALLS`).
+///
+/// The daemon's threads own everything that a failure could strand: the connection, the shared state
+/// and the threads. The owner of the operations provides a `Handler`. Whatever can trap there, such as
+/// reading a request, runs in a step: an exported function of the owner's own library that it calls
+/// through C, with bytes and numbers only, as `mara.step_result` describes. A step that trapped gives
+/// `.None`, and counts as failed whatever it did before. A step holds no lock, descriptor or process of
+/// the daemon.
+namespace mara.daemon
+
+/// Runs operations in the daemon's process. The layer has no state, since threads that outlive its
+/// `provide` call it. It keeps what lasts between requests behind its own steps, by the root.
+// @mara implements ADR-PORT-CALLS
+pub shareable service Handler {
+    /// `read_head` of the frame, in a step.
+    fn head(frame: [u8]) -> Option<Head>;
+    /// Checks an operation request with `read_operation`, selects its project and says what `run`
+    /// needs. Runs nothing of it.
+    fn prepare(frame: [u8]) -> Option<Prepared>;
+    /// Runs the operation. Called once for a request, on a thread of its own.
+    fn run(plan: [u8], evaluations: Evaluations) -> Outcome;
+    /// The daemon was started for the project at `root`, which may be derived in the background.
+    fn open(root: [u8]);
+    /// The session of `root` was dropped.
+    fn forget(root: [u8]);
+}
+
+pub enum Prepared {
+    /// The request cannot be read or names nothing that the daemon runs.
+    Refused(str)
+    Ready {
+        /// The canonical root of its project, if it selects one.
+        root: Option<Vec<u8>>
+        /// What `run` gets, in a form of the owner's choice.
+        plan: Vec<u8>
+    }
+}
+
+pub enum Outcome {
+    Done(Reply)
+    /// A defect ended it. The connection closes without an answer, and nothing runs it again.
+    Lost
+}
+
+/// What an operation tells the daemon of its evaluations: a stop ends them and waits until each has
+/// ended its process and removed its directory.
+pub linear struct Evaluations { state: Shared<Mutex<State>>, bell: std.sync.Sink<u8> }
+
+/// Counts an evaluation as running: false once the daemon cancels them.
+pub fn Evaluations.begin(e: Evaluations) -> bool { Shared.with_mutex(e.state) { mut s => s.begin_evaluation() } }
+
+pub fn Evaluations.is_cancelled(e: Evaluations) -> bool { Shared.with_mutex(e.state) { mut s => s.cancelled } }
+
+/// Ends what `begin` counted, once its process and directory are gone.
+pub fn Evaluations.end(e: Evaluations) {
+    Shared.with_mutex(e.state) { mut s => s.end_evaluation() }
+    let _ = e.bell.try_send(1u8)
+}
+
+pub fn Evaluations.release(move e: Evaluations) {
+    let Evaluations { state, bell } = move e
+    std.sync.Sink.release(move bell)
+    Shared.release_mutex(move state)
+}
+
+priv fn push_optional(mut p: Packer, value: Option<Vec<u8>>) {
+    p.flag(value.is_some())
+    if value is .Some(bytes) { p.bytes(bytes) }
+}
+
+priv fn optional(mut u: Unpacker) -> Option<Vec<u8>> fails { BadPack } {
+    if u.flag()? { .Some(u.bytes()?) } else { .None }
+}
+
+priv fn as_bytes(value: Option<str>) -> Option<Vec<u8>> {
+    match value { .Some(text) => .Some(std.bytes.of_str(text)), .None => .None }
+}
+
+priv fn text_of(value: Option<Vec<u8>>) -> Option<str> fails { BadPack } {
+    match value {
+        .Some(bytes) => .Some(std.text.from_utf8_slice(bytes) catch { _ => fail BadPack {} })
+        .None => .None
+    }
+}
+
+pub fn Head.pack(head: Head) -> Vec<u8> {
+    let p = Packer.new()
+    match head {
+        .Malformed(why) => {
+            p.flag(false)
+            p.text(why)
+        }
+        .Request { version, build, name, write } => {
+            p.flag(true)
+            // A version past any known one stands for none.
+            p.number(version ?? std.u64.MAX)
+            push_optional(mut p, as_bytes(build))
+            push_optional(mut p, as_bytes(name))
+            p.flag(write)
+        }
+    }
+    Packer.finish(move p)
+}
+
+pub fn Head.unpack(move bytes: Vec<u8>) -> Head fails { BadPack } {
+    let u = Unpacker.new(move bytes)
+    if !u.flag()? { return .Malformed(u.text()?) }
+    let version = u.number()?
+    let build = text_of(optional(mut u)?)?
+    let name = text_of(optional(mut u)?)?
+    .Request { version: .Some(version), build, name, write: u.flag()? }
+}
+
+pub fn Prepared.pack(prepared: Prepared) -> Vec<u8> {
+    let p = Packer.new()
+    match prepared {
+        .Refused(why) => {
+            p.flag(false)
+            p.text(why)
+        }
+        .Ready { root, plan } => {
+            p.flag(true)
+            push_optional(mut p, root)
+            p.bytes(plan)
+        }
+    }
+    Packer.finish(move p)
+}
+
+pub fn Prepared.unpack(move bytes: Vec<u8>) -> Prepared fails { BadPack } {
+    let u = Unpacker.new(move bytes)
+    if !u.flag()? { return .Refused(u.text()?) }
+    let root = optional(mut u)?
+    .Ready { root, plan: u.bytes()? }
+}
+
+pub fn Reply.pack(reply: Reply) -> Vec<u8> {
+    let p = Packer.new()
+    p.text(reply.text)
+    p.flag(reply.failed)
+    p.number(reply.status.to_u64())
+    p.number(reply.work.len())
+    for (name, count) in reply.work {
+        p.text(name)
+        p.number(count)
+    }
+    Packer.finish(move p)
+}
+
+pub fn Reply.unpack(move bytes: Vec<u8>) -> Reply fails { BadPack } {
+    let u = Unpacker.new(move bytes)
+    let text = u.text()?
+    let failed = u.flag()?
+    let status = u.number()?
+    if status > 255 { fail BadPack {} }
+    let work: Vec<(str, u64)> = []
+    for _ in 0..u.number()? {
+        let name = u.text()?
+        work.push((name, u.number()?))
+    }
+    Reply { text, failed, status: status.to_u8(), work }
+}
+
+/// The request in the form that a step takes. `unpack` gives it back.
+pub fn Operation.pack(operation: Operation) -> Vec<u8> {
+    let p = Packer.new()
+    push_texts(mut p, operation.words)
+    push_texts(mut p, operation.arguments)
+    p.number(operation.options.len())
+    for (name, value) in operation.options {
+        p.text(name)
+        p.text(value)
+    }
+    p.number(operation.supplied.len())
+    for (name, input) in operation.supplied {
+        p.text(name)
+        match input {
+            .Inline(text) => {
+                p.flag(false)
+                p.text(text)
+            }
+            .Rows(rows) => {
+                p.flag(true)
+                p.text(rows.encode())
+            }
+        }
+    }
+    push_optional(mut p, operation.project)
+    p.bytes(operation.cwd)
+    p.number(operation.caller.umask.to_u64())
+    p.bytes(operation.caller.temp_dir)
+    p.flag(operation.json)
+    Packer.finish(move p)
+}
+
+pub fn Operation.unpack(bytes: [u8]) -> Operation needs { Json } fails { BadPack } {
+    let u = Unpacker.new(bytes.to_vec())
+    let words = texts_in(mut u)?
+    let arguments = texts_in(mut u)?
+    let options: Vec<(str, str)> = []
+    for _ in 0..u.number()? {
+        let name = u.text()?
+        options.push((name, u.text()?))
+    }
+    let supplied: Vec<(str, Supplied)> = []
+    for _ in 0..u.number()? {
+        let name = u.text()?
+        let is_rows = u.flag()?
+        let text = u.text()?
+        if !is_rows {
+            supplied.push((name, .Inline(text)))
+            continue
+        }
+        match Json.read(std.bytes.of_str(text)) { .Ok(rows) => supplied.push((name, .Rows(rows))), .Err(_) => fail BadPack {} }
+    }
+    let project = optional(mut u)?
+    let cwd = u.bytes()?
+    let umask = u.number()?
+    if umask > 0o777 { fail BadPack {} }
+    let caller = Caller { umask: umask.to_u32(), temp_dir: u.bytes()? }
+    Operation { words, arguments, options, supplied, project, cwd, caller, json: u.flag()? }
+}
+
+priv fn push_texts(mut p: Packer, texts: Vec<str>) {
+    p.number(texts.len())
+    for text in texts { p.text(text) }
+}
+
+priv fn texts_in(mut u: Unpacker) -> Vec<str> fails { BadPack } {
+    let out: Vec<str> = []
+    for _ in 0..u.number()? { out.push(u.text()?) }
+    out
+}

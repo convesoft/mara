@@ -1,0 +1,52 @@
+namespace mara.cli
+
+priv fn paths() -> Result<mara.daemon.Runtime, str> { .Ok(mara.daemon.Runtime.of(std.bytes.of_str("/r/mara"), "ab")) }
+
+priv fn listening() -> mara.daemon.Listening {
+    mara.daemon.Listening { port: 8, token: "t\"", origins: ["http://b", "http://a"], projects: ["/p"] }
+}
+
+priv const NOTHING: str = "\"pid\":null,\"sessions\":[],\"served\":null,\"port\":null,\"token\":null"
+
+test "a status names the daemon, its listener and its sessions, or why none runs" {
+    let none = status_response(paths(), .None)
+    assert none.human == "No daemon of this build runs.\n" && none.status == 0
+    assert none.json == "{\"format_version\":1,\"running\":false,$NOTHING,\"socket\":\"/r/mara/ab.sock\",\"lock\":\"/r/mara/ab.lock\",\"unavailable\":null}"
+    let unavailable = status_response(.Err("the `x`"), .None)
+    assert unavailable.human == "No daemon can run: the `x`. Every call runs in direct mode.\n"
+    assert unavailable.json == "{\"format_version\":1,\"running\":false,$NOTHING,\"socket\":null,\"lock\":null,\"unavailable\":\"the `x`\"}"
+    let idle = status_response(paths(), .Some(mara.daemon.Running { pid: 7, sessions: [], served: 0, http: .None }))
+    assert idle.human == "The daemon of this build runs as process 7 and has served 0 operation requests.\nSessions: none\n"
+    let busy = status_response(paths(), .Some(mara.daemon.Running { pid: 7, sessions: ["/a", "/b"], served: 2, http: .Some(listening()) }))
+    assert busy.human == "The daemon of this build runs as process 7 and has served 2 operation requests.\nIt listens for browsers at http://127.0.0.1:8 with the token t\".\nSessions:\n  /a\n  /b\n"
+    assert busy.json == "{\"format_version\":1,\"running\":true,\"pid\":7,\"sessions\":[\"/a\",\"/b\"],\"served\":2,\"port\":8,\"token\":\"t\\\"\",\"socket\":\"/r/mara/ab.sock\",\"lock\":\"/r/mara/ab.lock\",\"unavailable\":null}"
+}
+
+test "a start and a stop say what they found" {
+    let started = started_response(mara.daemon.Started { started: true, pid: 7, http: .None })
+    assert started.human == "Started the daemon of this build as process 7.\n"
+    assert started.json == "{\"format_version\":1,\"started\":true,\"pid\":7,\"port\":null,\"token\":null}"
+    let found = started_response(mara.daemon.Started { started: false, pid: 7, http: .Some(listening()) })
+    assert found.human == "The daemon of this build already runs as process 7.\nIt listens for browsers at http://127.0.0.1:8 with the token t\".\n"
+    assert found.json == "{\"format_version\":1,\"started\":false,\"pid\":7,\"port\":8,\"token\":\"t\\\"\"}"
+    let stopped = stopped_response(.Some(mara.daemon.Stopped { pid: .Some(7) }))
+    assert stopped.human == "Stopped the daemon of this build (process 7).\n"
+    assert stopped.json == "{\"format_version\":1,\"stopped\":true,\"pid\":7}"
+    assert stopped_response(.Some(mara.daemon.Stopped { pid: .None })).human == "Stopped the daemon of this build.\n"
+    let none = stopped_response(.None)
+    assert none.human == "No daemon of this build runs.\n" && none.json == "{\"format_version\":1,\"stopped\":false,\"pid\":null}"
+}
+
+priv fn listener_fault(http: Option<mara.daemon.Listening>, origins: Vec<str>, projects: Vec<str>) -> str {
+    match (try check_listener(7, http, origins, projects)) { .Ok(_) => "", .Err(failure) => "${failure.code}: ${failure.message}" }
+}
+
+test "a daemon that runs keeps its listener" {
+    // The order and repeats do not count.
+    assert listener_fault(.Some(listening()), ["http://a", "http://b", "http://a"], ["/p"]) == ""
+    let left = "it is left as it is: stop it with `mara daemon stop` first"
+    let other = "daemon-running: the daemon of this build already runs as process 7 and listens for browsers with other origins or projects; $left"
+    assert listener_fault(.Some(listening()), ["http://a"], ["/p"]) == other
+    assert listener_fault(.Some(listening()), ["http://a", "http://b"], ["/p", "/q"]) == other
+    assert listener_fault(.None, ["http://a"], ["/p"]) == "daemon-running: the daemon of this build already runs as process 7 and does not listen for browsers; $left"
+}

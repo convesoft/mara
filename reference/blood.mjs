@@ -55,7 +55,15 @@ const SANDBOX_CONTROL = "mara.sandbox.the helper without an attempt passes";
  * The files whose tests use the host. Blood runs them each time, as it does those that count steps
  * with `std.perf`. The tests of every other file must stay pure, so that Blood caches their verdicts.
  */
-const HOST_TESTS = [...SANDBOX_TESTS];
+const HOST_TESTS = [
+  ...SANDBOX_TESTS,
+  "mara/daemon/caller_tests.blood",
+  "mara/daemon/frame_tests.blood",
+  "mara/daemon/runtime_tests.blood",
+  "mara/daemon/system_tests.blood",
+  "mara/directory_tests.blood",
+  "mara/memory_tests.blood",
+];
 
 const pick = (object, ...keys) => Object.fromEntries(keys.map((key) => [key, object[key]]));
 const counts = (report) => pick(report, "status", "executed", "cached", "failed", "refused");

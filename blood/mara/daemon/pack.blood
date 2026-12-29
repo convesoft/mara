@@ -1,0 +1,55 @@
+/// Values as bytes, for the C boundary that a contained step answers across. Both sides are one
+/// build, so the form has no version.
+namespace mara.daemon
+
+pub struct Packer { bytes: std.bytes.Bytes }
+
+pub fn Packer.new() -> Packer { Packer { bytes: std.bytes.Bytes.new() } }
+
+pub fn Packer.number(mut p: Packer, value: u64) { p.bytes.push_u64_le(value) }
+
+pub fn Packer.flag(mut p: Packer, value: bool) { p.number(if value { 1 } else { 0 }) }
+
+pub fn Packer.bytes(mut p: Packer, value: [u8]) {
+    p.number(value.len)
+    p.bytes.push_bytes(value)
+}
+
+pub fn Packer.text(mut p: Packer, value: str) { p.bytes(std.bytes.of_str(value)) }
+
+pub fn Packer.finish(move p: Packer) -> Vec<u8> {
+    let Packer { bytes } = move p
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+/// The bytes are no value of the expected kind.
+@derive(Copy)
+pub struct BadPack {}
+
+/// Reads what a `Packer` wrote. Nothing here traps, whatever the bytes are.
+pub struct Unpacker { bytes: Vec<u8>, at: u64 }
+
+pub fn Unpacker.new(move bytes: Vec<u8>) -> Unpacker { Unpacker { bytes, at: 0 } }
+
+pub fn Unpacker.number(mut u: Unpacker) -> u64 fails { BadPack } {
+    if u.bytes.len() - u.at < 8 { fail BadPack {} }
+    let value: u64 = 0
+    for i in 0..8u64 { value = value << 8 | u.bytes[u.at + 7 - i].to_u64() }
+    u.at += 8
+    value
+}
+
+pub fn Unpacker.flag(mut u: Unpacker) -> bool fails { BadPack } { u.number()? == 1 }
+
+pub fn Unpacker.bytes(mut u: Unpacker) -> Vec<u8> fails { BadPack } {
+    let length = u.number()?
+    if length > u.bytes.len() - u.at { fail BadPack {} }
+    let from = u.at
+    u.at += length
+    u.bytes.slice(from, u.at)
+}
+
+pub fn Unpacker.text(mut u: Unpacker) -> str fails { BadPack } {
+    let bytes = u.bytes()?
+    std.text.from_utf8(bytes) catch { _ => fail BadPack {} }
+}

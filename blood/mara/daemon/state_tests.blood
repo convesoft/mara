@@ -1,0 +1,73 @@
+namespace mara.daemon
+
+priv const A: str = "/a"
+priv const B: str = "/b"
+
+test "a daemon that opened no session stops after the idle period" {
+    let s = State.new(100)
+    assert s.turn(50, 120).sleep == .Some(30u64)
+    s.last_request = 130
+    assert s.turn(50, 150).sleep == .Some(30u64)
+    assert s.turn(50, 180).sleep is .None
+    assert s.stopping
+    assert !s.admit(false)
+}
+
+test "a request that runs keeps the daemon, and its end lets it stop" {
+    let s = State.new(0)
+    assert s.admit(false)
+    assert s.turn(50, 500).sleep == .Some(50u64)
+    s.finish(false)
+    assert s.turn(50, 500).sleep is .None
+}
+
+test "each session is dropped after its own idle period, and the daemon stops with the last" {
+    let s = State.new(0)
+    s.enter(std.bytes.of_str(A), 1, 10)
+    s.enter(std.bytes.of_str(B), 1, 10)
+    s.leave(std.bytes.of_str(B), 20)
+    // `/a` still runs a request, so only `/b` goes.
+    let turn = s.turn(50, 70)
+    assert turn.dropped == [std.bytes.of_str(B)]
+    assert turn.sleep == .Some(50u64)
+    assert s.roots() == [A]
+    s.leave(std.bytes.of_str(A), 80)
+    assert s.turn(50, 129).sleep == .Some(1u64)
+    let turn = s.turn(50, 130)
+    assert turn.dropped == [std.bytes.of_str(A)]
+    assert turn.sleep is .None
+}
+
+test "a session is opened once, and its roots are in order" {
+    let s = State.new(0)
+    s.enter(std.bytes.of_str(B), 1, 1)
+    s.enter(std.bytes.of_str(A), 0, 2)
+    s.enter(std.bytes.of_str(B), 1, 3)
+    assert s.roots() == [A, B]
+    // Another request of the same session still runs.
+    s.leave(std.bytes.of_str(B), 4)
+    assert s.turn(10, 20).dropped == [std.bytes.of_str(A)]
+}
+
+test "a stop refuses requests and waits for writes and evaluations" {
+    let s = State.new(0)
+    assert s.admit(true)
+    assert s.begin_evaluation()
+    s.stopping = true
+    s.cancelled = true
+    assert !s.admit(true)
+    assert !s.begin_evaluation()
+    assert s.is_busy()
+    s.finish(true)
+    assert s.is_busy()
+    s.end_evaluation()
+    assert !s.is_busy()
+}
+
+test "an end without a beginning counts nothing below zero" {
+    let s = State.new(0)
+    s.finish(true)
+    s.end_evaluation()
+    s.leave(std.bytes.of_str(A), 1)
+    assert s.active == 0 && s.writes == 0 && s.evaluations == 0
+}

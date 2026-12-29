@@ -299,6 +299,7 @@ priv fn is_loopback_ipv4(host: str) -> bool {
 
 /// Whether `value` is an origin as a browser sends it: the scheme `http` or `https`, a host
 /// without an uppercase letter, and a port only when it is not the scheme's own.
+// @mara implements REQ-BROWSER-ACCESS-AUTHORIZED
 priv fn is_origin(value: str) -> bool {
     let secure = value.starts_with("https://")
     if !secure && !value.starts_with("http://") { return false }

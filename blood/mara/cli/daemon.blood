@@ -1,0 +1,125 @@
+/// What `mara daemon status`, `start` and `stop` print.
+namespace mara.cli
+
+priv fn push_number(mut out: str, name: str, value: Option<u64>) {
+    out.push(",\"$name\":")
+    match value { .Some(number) => out.push_u64(number), .None => out.push("null") }
+}
+
+priv fn push_text(mut out: str, name: str, value: Option<str>) {
+    out.push(",\"$name\":")
+    match value { .Some(text) => push_json(mut out, text), .None => out.push("null") }
+}
+
+/// `port` and `token` of a listener for browsers, or null for each.
+priv fn push_listener(mut out: str, http: Option<mara.daemon.Listening>) {
+    push_number(mut out, "port", match http { .Some(listening) => .Some(listening.port), .None => .None })
+    push_text(mut out, "token", match http { .Some(listening) => .Some(listening.token.clone()), .None => .None })
+}
+
+priv fn listener_line(http: mara.daemon.Listening) -> str {
+    "It listens for browsers at http://127.0.0.1:${http.port} with the token ${http.token}.\n"
+}
+
+/// The status of the daemon in `runtime`, or of none when `runtime` is why no daemon can run.
+pub fn status_response(runtime: Result<mara.daemon.Runtime, str>, found: Option<mara.daemon.Running>) -> Response {
+    let human = match (runtime, found) {
+        (.Err(reason), _) => "No daemon can run: $reason. Every call runs in direct mode.\n"
+        (.Ok(_), .None) => "No daemon of this build runs.\n"
+        (.Ok(_), .Some(running)) => {
+            let text = "The daemon of this build runs as process ${running.pid} and has served ${running.served} operation requests.\n"
+            if running.http is .Some(http) { text.push(listener_line(http)) }
+            text.push(if running.sessions.is_empty() { "Sessions: none\n" } else { "Sessions:\n" })
+            for root in running.sessions { text.push("  $root\n") }
+            text
+        }
+    }
+    let json = "{\"format_version\":$FORMAT_VERSION,\"running\":${found.is_some()}"
+    push_number(mut json, "pid", match found { .Some(running) => .Some(running.pid), .None => .None })
+    json.push(",\"sessions\":[")
+    if found is .Some(running) {
+        for i in 0..running.sessions.len() {
+            if i > 0 { json.push(",") }
+            push_json(mut json, running.sessions[i])
+        }
+    }
+    json.push("]")
+    push_number(mut json, "served", match found { .Some(running) => .Some(running.served), .None => .None })
+    push_listener(mut json, match found { .Some(running) => running.http.clone(), .None => .None })
+    push_text(mut json, "socket", match runtime { .Ok(paths) => .Some(mara.daemon.shown(paths.socket)), .Err(_) => .None })
+    push_text(mut json, "lock", match runtime { .Ok(paths) => .Some(mara.daemon.shown(paths.lock)), .Err(_) => .None })
+    push_text(mut json, "unavailable", match runtime { .Ok(_) => .None, .Err(reason) => .Some(reason.clone()) })
+    json.push("}")
+    Response { json, human, status: SUCCESS }
+}
+
+pub fn started_response(started: mara.daemon.Started) -> Response {
+    let human = if started.started {
+        "Started the daemon of this build as process ${started.pid}.\n"
+    } else { "The daemon of this build already runs as process ${started.pid}.\n" }
+    if started.http is .Some(http) { human.push(listener_line(http)) }
+    let json = "{\"format_version\":$FORMAT_VERSION,\"started\":${started.started}"
+    push_number(mut json, "pid", .Some(started.pid))
+    push_listener(mut json, started.http)
+    json.push("}")
+    Response { json, human, status: SUCCESS }
+}
+
+pub fn stopped_response(stopped: Option<mara.daemon.Stopped>) -> Response {
+    let pid: Option<u64> = match stopped { .Some(daemon) => daemon.pid, .None => .None }
+    let human = match (stopped, pid) {
+        (.None, _) => "No daemon of this build runs.\n"
+        (.Some(_), .Some(known)) => "Stopped the daemon of this build (process $known).\n"
+        (.Some(_), .None) => "Stopped the daemon of this build.\n"
+    }
+    let json = "{\"format_version\":$FORMAT_VERSION,\"stopped\":${stopped.is_some()}"
+    push_number(mut json, "pid", pid)
+    json.push("}")
+    Response { json, human, status: SUCCESS }
+}
+
+/// A failure of the system.
+pub fn Failure.io(move message: str) -> Failure { Failure { code: "io-error", message, status: FAILURE } }
+
+/// The daemon ended before it answered a request that it may have run.
+pub fn Failure.lost(move message: str) -> Failure { Failure { code: "daemon-lost", message, status: FAILURE } }
+
+/// The origins and the directories of the listener that `args` ask for, or `.None`.
+pub fn wanted_listener(args: Args) -> Option<(Vec<str>, Vec<str>)> {
+    if !args.has("http") { return .None }
+    .Some((values_of(args, "allow-origin"), values_of(args, "allow-project")))
+}
+
+/// Each of `values` once, in order.
+pub fn as_set(values: Vec<str>) -> Vec<str> {
+    let sorted = values.clone()
+    sorted.sort()
+    let out: Vec<str> = []
+    for value in sorted { if out.is_empty() || out[out.len() - 1] != value { out.push(value.clone()) } }
+    out
+}
+
+/// Refuses a listener that the daemon that already runs as `pid` does not have.
+pub fn check_listener(pid: u64, http: Option<mara.daemon.Listening>, origins: Vec<str>, projects: Vec<str>) fails { Failure } {
+    let other = match http {
+        .None => "does not listen for browsers"
+        .Some(found) => {
+            if as_set(found.origins) == as_set(origins) && as_set(found.projects) == as_set(projects) { return }
+            "listens for browsers with other origins or projects"
+        }
+    }
+    fail Failure {
+        code: "daemon-running"
+        message: "the daemon of this build already runs as process $pid and $other; it is left as it is: stop it with `mara daemon stop` first"
+        status: FAILURE
+    }
+}
+
+/// The listener for browsers is not ported, so nothing starts one.
+pub fn Failure.no_listener() -> Failure {
+    Failure {
+        code: "unavailable-operation"
+        message: "this build in Blood does not run `daemon start --http` yet; use the Rust build"
+        status: REJECTED
+    }
+}
