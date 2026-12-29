@@ -12,7 +12,7 @@
 // {id, expected, actual} for each check and exits as `dev verify cli` does. It needs Blood, Clang, `wasm-ld`,
 // Git with the history of this repository, and Cargo.
 //
-// Needs Blood, Clang, `wasm-ld`, Git history and Cargo. Takes 30 s for 100 checks on about 20,000
+// Needs Blood, Clang, `wasm-ld`, Git history and Cargo. Takes 30 s for 101 checks on about 20,000
 // records. Rows in `target/verify/digest.json`.
 //
 // @mara verifies ADR-PORT-LIBRARIES
@@ -21,7 +21,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { Copy, run, verify } from "./blood-copy.mjs";
+import { Copy, answersOf, checkFraming, run, verify } from "./blood-copy.mjs";
 import { groups, record } from "./digest/records.mjs";
 import { VECTORS } from "./digest/vectors.mjs";
 import { checkout, git } from "./support.mjs";
@@ -115,16 +115,13 @@ function encoded(records) {
   );
 }
 
-/** The answers in an output, each of which ends its line. An output that was cut has none. */
-function answersOf(bytes) {
-  const answers = bytes.toString("latin1").split("\n");
-  return answers.pop() === "" ? answers : [];
-}
+/** What ends each answer. */
+const END = "\n";
 
 async function ask(program, input) {
   const { status, stdout, stderr } = await run(program, [], { encoding: "buffer" }, input);
   if (status !== 0) throw new Error(`${program} exits with ${status}: ${stderr}`);
-  return answersOf(stdout);
+  return stdout;
 }
 
 /** The answer of the WebAssembly module, which gets no import, in this thread. */
@@ -144,7 +141,7 @@ function askModule({ module, input }) {
 const askInThread = (module, input) =>
   new Promise((resolve, reject) => {
     const worker = new Worker(import.meta.filename, { workerData: { module, input } });
-    worker.on("message", (answer) => resolve(answersOf(Buffer.from(answer))));
+    worker.on("message", (answer) => resolve(Buffer.from(answer)));
     worker.on("error", reject);
     worker.on("exit", (code) => reject(new Error(`the WebAssembly thread ends with ${code}`)));
   });
@@ -268,12 +265,16 @@ const realPins = () => [
 async function compare(copy, all, oracle, native, module) {
   const flat = all.flatMap(({ name, records }) => records.map((each) => ({ ...each, name })));
   const input = encoded(flat);
-  const [rust, blood, wasm] = await Promise.all([
+  const [output, ...outputs] = await Promise.all([
     ask(oracle, input),
     ask(native, input),
     askInThread(module, input),
   ]);
-  if (rust.length !== flat.length) throw new Error("Rust does not answer each record once");
+  checkFraming(copy, output, END, flat.length);
+  const rust = answersOf("Rust", output, END, flat.length);
+  const [blood, wasm] = ["native", "wasm"].map((build, index) =>
+    answersOf(build, outputs[index], END, flat.length),
+  );
   /** The answers of each group. */
   const by = (answers) => {
     let at = 0;
@@ -345,7 +346,8 @@ async function plant(copy, all, planters, wanted) {
   );
   const input = encoded(light);
   const changed = async (program) => {
-    const given = await ask(program, input);
+    // A fault that leaves an answer out is not found by the answers that are missing.
+    const given = answersOf(program, await ask(program, input), END, light.length);
     return light.filter(({ answer }, index) => answer !== given[index]).length;
   };
   const rest = [...FAULTS];
