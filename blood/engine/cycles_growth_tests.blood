@@ -1,0 +1,65 @@
+namespace engine.cycles
+
+// How the work of the cycle checks grows with the graph, in steps of Blood's own machine, as in
+// scaling_tests.blood. Blood runs each test with the seeds 0 to 7, one for each shape.
+
+/// A graph of about `size` edges.
+priv fn shaped(shape: u64, size: u64) -> Vec<(u64, u64)> {
+    match shape {
+        // A chain, a chain from its end, a ring and a ring of scattered items.
+        0 => [(i, i + 1) for i in 0..size]
+        1 => [(size - i, size - i - 1) for i in 0..size]
+        2 => [(i, (i + 1) % size) for i in 0..size]
+        3 => [(i * 1237 % size, (i + 1) * 1237 % size) for i in 0..size]
+        // Rings of two, loops, an item with every edge, and one edge again and again.
+        4 => [(i, if i % 2 == 0 { i + 1 } else { i - 1 }) for i in 0..size]
+        5 => [(i, i) for i in 0..size]
+        6 => [(if i % 2 == 0 { 0 } else { i }, if i % 2 == 0 { i + 1 } else { 0 }) for i in 0..size]
+        _ => [(i % 2, (i + 1) % 2) for i in 0..size]
+    }
+}
+
+/// Whether the steps that `work` takes grow at most 2.3 times for each doubling of 64 up to 1024, and are at
+/// least one for each unit.
+priv fn grows_linearly(work: |u64| -> u64 fails E) -> bool fails E {
+    let before = work(64)?
+    for size in [128u64, 256, 512, 1024] {
+        let steps = work(size)?
+        if steps < size || steps * 10 > before * 23 { return false }
+        before = steps
+    }
+    true
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+// @mara verifies REQ-WORK-FOLLOWS-CHANGE
+test "relation_cycles_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    assert grows_linearly() { size =>
+        let edges = [RelationEdge { source, target, line: 1 } for (source, target) in shaped(seed, size)]
+        let work = engine.WorkCounts {}
+        let start = std.perf.steps()
+        let _ = relation_cycles(edges, mut work)?
+        let steps = std.perf.steps() - start
+        assert work.check_steps >= size && work.check_steps <= 2 * size + 1
+        steps
+    }?
+}
+
+// The last shape is one rule with as many heads as atoms.
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "recursion_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    assert grows_linearly() { size =>
+        let rules: Vec<(Vec<str>, Vec<str>)> = []
+        if seed == 7 { rules.push((["h${10000 + i}" for i in 0..size], ["r${10000 + i}" for i in 0..size])) } else {
+            for (head, read) in shaped(seed, size) { rules.push((["r${10000 + head}"], ["r${10000 + read}"])) }
+        }
+        let atoms = ["r${10000 + i}" for i in 0..size]
+        let start = std.perf.steps()
+        let graph = RuleGraph.new()
+        for (heads, reads) in rules { graph.rule(heads, reads) }
+        let _ = graph.recursion()?.versions("r10000", atoms)
+        std.perf.steps() - start
+    }?
+}

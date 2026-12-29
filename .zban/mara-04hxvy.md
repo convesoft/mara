@@ -1,6 +1,6 @@
 ---
 title: Use Blood graph components for Mara's two cycle checks
-status: todo
+status: in-progress
 type: task
 tags:
   - blood
