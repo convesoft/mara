@@ -52,6 +52,8 @@ pub enum Action {
     Send { message: std.bytes.Bytes }
     /// Send this message before the session goes on, which ends if that fails.
     Greet { message: std.bytes.Bytes }
+    /// Send this message before the next line is read. If that fails, the input counts as ended.
+    Refuse { message: std.bytes.Bytes }
     /// Run this call, then send its answer if `Session.settle` allows it.
     Run { call: Call }
     /// End the session with this error: the client did not begin with a request.
@@ -72,7 +74,7 @@ pub fn Session.waiting(s: Session) -> u64 { s.pending.len() }
 pub fn Session.receive(mut s: Session, move incoming: Incoming, guide: Guide) -> Action {
     match move incoming {
         .Ignored => .Wait,
-        .Invalid => if s.phase is .Opening { .Greet(invalid_request()) } else { .Send(invalid_request()) },
+        .Invalid => .Refuse(invalid_request()),
         .Message(message) => match move message {
             .Request { id, meta, method } => {
                 if s.phase is .Opening { s.open(move id, meta, move method, guide) } else { s.answer(move id, meta, move method, guide) }
