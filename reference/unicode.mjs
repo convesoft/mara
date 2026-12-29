@@ -19,12 +19,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { generate, readDatabase, rowsOf, sequence } from "../scripts/unicode-tables.mjs";
-import { Copy, run } from "./blood-copy.mjs";
+import { Copy, answersOf, checkFraming, run } from "./blood-copy.mjs";
 import { checkout, git } from "./support.mjs";
 
 const TARGET = path.join(checkout, "target/verify");
 const ROWS = path.join(TARGET, "unicode.json");
 const PROBES = ["textprobe", "textprobe_host", "textprobe_web"];
+/** Every scalar value: every code point but the surrogates. */
+const SCALARS = 0x110000 - 0x800;
 const WORK_TEST = "textnorm.the work grows in step with the text";
 
 /** Each must fail the tests of `textnorm`: a name, a file, its text and what replaces it. */
@@ -196,60 +198,35 @@ function askModule(module, input, scalars) {
   return Buffer.from(exports.memory.buffer, to, length);
 }
 
-/** The records of an answer, each of which ends with 0xff. An answer that was cut has none. */
-function recordsOf(answer) {
-  const records = answer.toString("latin1").split("\xff");
-  return records.pop() === "" ? records : [];
-}
+/** What ends each answer, a byte that no text holds. */
+const END = "\xff";
 const decoded = (field) => Buffer.from(field, "latin1").toString("utf8");
 
-/** How many of the `count` records of an answer differ from those of Rust. Explains the first. */
+/** How many of the `count` answers of a build differ from those of Rust. Explains the first. */
 function difference(id, count, expected, answer) {
-  const [wanted, given] = [recordsOf(expected), recordsOf(answer)];
-  if (wanted.length !== count) throw new Error(`${id}: Rust gives ${wanted.length} of ${count}`);
+  const wanted = answersOf(`${id}: Rust`, expected, END, count);
+  const given = answersOf(`${id}: Blood`, answer, END, count);
   const differing = wanted.flatMap((record, index) => (record === given[index] ? [] : [index]));
   if (differing.length) {
     const [index] = differing;
-    const show = (record = "") => JSON.stringify(decoded(record).split("\ufffd"));
+    const show = (record) => JSON.stringify(decoded(record).split("\ufffd"));
     console.error(`${id}: record ${index}\n  ${show(wanted[index])}\n  ${show(given[index])}`);
   }
   return { records: given.length, different: differing.length };
 }
 
-/** The control: an answer that was cut or goes on after its last record is no answer. */
-function checkFraming(copy, count, whole) {
-  const more = (text) => Buffer.concat([whole, Buffer.from(text, "latin1")]);
-  const given = [whole, more("x\xff"), more("x"), whole.subarray(0, -1)];
-  const passes = (expected, answer) => {
-    try {
-      const { records, different } = difference("control", count, expected, answer);
-      return records === count && different === 0;
-    } catch {
-      return false;
-    }
-  };
-  copy.row(
-    "control/framing",
-    { port: [true, false, false, false], rust: [true, false, false, false] },
-    {
-      port: given.map((answer) => passes(whole, answer)),
-      rust: given.map((answer) => passes(answer, whole)),
-    },
-  );
-}
-
 /** Compares the port and Rust with the files of Unicode themselves. */
 function checkUnicode(copy, { texts }, native) {
-  const nfcs = recordsOf(native.conformance).map((record) => {
+  const wanted = rowsOf(texts["NormalizationTest.txt"]).flatMap(([, nfc, , nfkc]) => {
+    return [nfc, nfc, nfc, nfkc, nfkc].map(text);
+  });
+  const nfcs = answersOf("Blood", native.conformance, END, wanted.length).map((record) => {
     return decoded(
       record
         .split("\xfe")
         .find((field) => field.startsWith("nfc "))
         .slice(4),
     );
-  });
-  const wanted = rowsOf(texts["NormalizationTest.txt"]).flatMap(([, nfc, , nfkc]) => {
-    return [nfc, nfc, nfc, nfkc, nfkc].map(text);
   });
   copy.row(
     "unicode/normalization",
@@ -264,7 +241,7 @@ function checkUnicode(copy, { texts }, native) {
       .filter(([, status]) => status === "C" || status === "F")
       .map(([scalar, , to]) => [text(scalar), text(to)]),
   );
-  const keys = recordsOf(native.scalars).flatMap((record) => {
+  const keys = answersOf("Blood", native.scalars, END, SCALARS).flatMap((record) => {
     const [head, key] = record.split("\xfe");
     // The number ends where the letters or dashes of the classes begin. `key` is empty or `k...`.
     const scalar = String.fromCodePoint(Number.parseInt(head, 10));
@@ -321,11 +298,11 @@ async function checkAnswers(copy, database, seed) {
         answer(program, args, bytes),
       ]);
       answers[name] = blood;
-      const expected = { records: records?.length ?? 0x110000 - 0x800, different: 0 };
+      const expected = { records: records?.length ?? SCALARS, different: 0 };
       const id = `answers/${name}`;
       copy.row(`${id}-native`, expected, difference(`${id}-native`, expected.records, rust, blood));
       const given = askModule(module, bytes, !records);
-      if (name === "examples") checkFraming(copy, records.length, rust);
+      if (name === "examples") checkFraming(copy, rust, END, records.length);
       copy.row(`${id}-wasm`, expected, difference(`${id}-wasm`, expected.records, rust, given));
     }),
   );
@@ -376,13 +353,15 @@ async function checkTables(copy, database) {
 async function checkFaults(copy) {
   const intact = testsOf(copy);
   const planted = FAULTS.map(async ([name, file, from, to]) => {
-    const damaged = new Copy(copy.scratch, name);
+    // Each with a cache of its own: builds at once that share one can fail, since one replaces an
+    // object that another reads.
+    const damaged = new Copy(path.join(copy.scratch, name), "first");
     damaged.edit(`blood/textnorm/${file}.blood`, from, to);
     const { status, refused, failed } = await testsOf(damaged);
     return [name, { status, refused, found: failed.length > 0 }];
   });
   // One that changes no answer, so that only the counted work can show it.
-  const slow = new Copy(copy.scratch, "slow");
+  const slow = new Copy(path.join(copy.scratch, "slow"), "first");
   const scan = "if d.c == 0x3a3 {";
   slow.edit("blood/textnorm/textnorm.blood", scan, `let _ = cased_from(s, i)\n        ${scan}`);
   const rescans = testsOf(slow);
