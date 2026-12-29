@@ -259,22 +259,28 @@ test("a substitute module has the signatures of the artifact and traps on each c
   const target = ["--target", "wasm32-unknown-unknown"];
   execFileSync("rustc", [...options, ...target, "-o", first, `${first}.rs`], { cwd: repository });
   await buildSubstitute(repository, "browser", first, second);
-  const functionsOf = (file: string) => {
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(file)));
-    const isFunction = (entry: [string, unknown]): entry is [string, CallableFunction] =>
-      typeof entry[1] === "function";
-    return Object.entries(exports).filter(isFunction);
-  };
-  const lengths = (file: string) => functionsOf(file).map(([name, { length }]) => [name, length]);
-  assert.deepEqual(lengths(first).sort(), [
-    ["half", 1],
-    ["nothing", 0],
-    ["sum", 2],
-  ]);
-  assert.deepEqual(lengths(second).sort(), lengths(first).sort());
-  for (const [name, call] of functionsOf(second)) {
-    assert.throws(() => call(...(name === "sum" ? [1n, 2n] : [1])), WebAssembly.RuntimeError);
-  }
+  // The length of each function, and whether a call of it traps.
+  const script = `
+    const module = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+    const { exports } = new WebAssembly.Instance(module);
+    const calls = { sum: [1n, 2n], half: [1], nothing: [] };
+    const traps = (name) => {
+      try { exports[name](...calls[name]); } catch (error) {
+        return error instanceof WebAssembly.RuntimeError;
+      }
+      return false;
+    };
+    const rows = Object.keys(calls).map((name) => [name, exports[name].length, traps(name)]);
+    console.log(JSON.stringify(rows));`;
+  const functionsOf = (file: string) =>
+    JSON.parse(execFileSync(process.execPath, ["-e", script, file], { encoding: "utf8" }));
+  const expected = (traps: boolean) => [
+    ["sum", 2, traps],
+    ["half", 1, traps],
+    ["nothing", 0, traps],
+  ];
+  assert.deepEqual(functionsOf(first), expected(false));
+  assert.deepEqual(functionsOf(second), expected(true));
 });
 
 describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () => {

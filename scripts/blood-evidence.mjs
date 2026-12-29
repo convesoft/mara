@@ -115,7 +115,12 @@ class Blood {
   }
 
   async json(args, options) {
-    const { stdout } = await this.run(["--json", ...args], options);
+    // The wrapper knows its own command by the first argument.
+    const [command, ...rest] = args;
+    const { stdout } = await this.run(
+      command === "program" ? [command, ...rest, "--json"] : ["--json", ...args],
+      options,
+    );
     try {
       return { text: stdout, value: JSON.parse(stdout) };
     } catch {
@@ -164,7 +169,9 @@ class Blood {
   async build(name, { build, file }, directory) {
     const output = path.join(directory, name, file);
     fs.mkdirSync(path.dirname(output), { recursive: true });
-    const { value } = await this.json(["build", ...build, "-o", output], { statuses: null });
+    // The executable of the port is linked by `scripts/blood program`, and other artifacts by Blood.
+    const command = build[0] === "program" ? build : ["build", ...build];
+    const { value } = await this.json([...command, "-o", output], { statuses: null });
     if (value.ok !== true || !fs.existsSync(output)) {
       const why = value.message ?? value.error ?? JSON.stringify(value.diagnostics ?? value);
       stop(`cannot build the artifact ${name}: ${why}`);

@@ -2,11 +2,11 @@
   "format_version": 1,
   "artifacts": {
     "test": {
-      "build": ["--dev", "mara.debug.main"],
+      "build": ["program", "debug", "--dev"],
       "file": "mara"
     },
     "release": {
-      "build": ["--release", "mara.main"],
+      "build": ["program", "release", "--release"],
       "file": "mara",
       "packaged": "bin/mara"
     },
