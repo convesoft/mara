@@ -1,0 +1,66 @@
+# Installs the Blood release that blood/workspace.blood pins (ADR-PORT-BASELINE) and the Clang that it
+# needs, for scripts/blood. Runs after the checkout. Restores no cache.
+name: Install Blood
+description: >-
+  Installs the Blood compiler of blood/workspace.blood from its release, checked against its pinned
+  SHA-256, and Clang and LLD 20 from the LLVM project's packages for Ubuntu 22.04.
+runs:
+  using: composite
+  steps:
+    # The archives of the release, checked against SHA256SUMS.txt of the same release when they were
+    # pinned here. A new version changes all three values.
+    - name: Install Blood
+      shell: bash
+      env:
+        BLOOD_VERSION: 0.0.25
+        SHA256_X64: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+        SHA256_ARM64: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) name=linux-x86_64 sha256=$SHA256_X64 ;;
+          Linux-ARM64) name=linux-arm64 sha256=$SHA256_ARM64 ;;
+          *) echo "no pinned Blood for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        version=$(sed -n 's/^ *toolchain: "\([^"]*\)"$/\1/p' blood/workspace.blood)
+        if [[ "$version" != "$BLOOD_VERSION" ]]; then
+          echo "blood/workspace.blood names Blood $version, but .github/actions/install-blood/action.yml" \
+            "pins $BLOOD_VERSION. In that file, set BLOOD_VERSION to $version, and SHA256_X64 and" \
+            "SHA256_ARM64 to the values of that release's SHA256SUMS.txt." >&2
+          exit 1
+        fi
+        archive="$RUNNER_TEMP/blood.tar.gz"
+        curl -fsSL --retry 3 -o "$archive" \
+          "https://github.com/anomalyco/blood/releases/download/v$version/blood-$version-$name.tar.gz"
+        echo "$sha256  $archive" | sha256sum -c -
+        mkdir "$RUNNER_TEMP/blood"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/blood"
+        echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+        # The packages of the port are fetched by scripts/blood once it has any.
+        BLOOD_TOOLCHAIN=local "$RUNNER_TEMP/blood/blood" --version
+    # Blood 0.0.25 needs Clang 16 or newer, and the images of Ubuntu 22.04 end at 15. apt checks the
+    # packages with the key of apt.llvm.org, which is checked against its pinned SHA-256. Each
+    # architecture has its own build of 20.1.8, the last release of Clang 20.
+    - name: Install Clang
+      shell: bash
+      env:
+        KEY_SHA256: 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d
+        VERSION_X64: "1:20.1.8~++20250708082409+6fb913d3e2ec-1~exp1~20250708202428.132"
+        VERSION_ARM64: "1:20.1.8~++20250708123929+0de59a293f7a-1~exp1~20250708003944.130"
+      run: |
+        . /etc/os-release
+        [[ "$ID $VERSION_ID" == "ubuntu 22.04" ]] || { echo "no pinned Clang for $PRETTY_NAME" >&2; exit 1; }
+        case "$RUNNER_ARCH" in
+          X64) version=$VERSION_X64 ;;
+          ARM64) version=$VERSION_ARM64 ;;
+          *) echo "no pinned Clang for $RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        key="$RUNNER_TEMP/llvm.asc"
+        curl -fsSL --retry 3 -o "$key" https://apt.llvm.org/llvm-snapshot.gpg.key
+        echo "$KEY_SHA256  $key" | sha256sum -c -
+        sudo install -m 644 "$key" /etc/apt/keyrings/llvm.asc
+        echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main" |
+          sudo tee /etc/apt/sources.list.d/llvm-20.list
+        sudo apt-get update -q
+        sudo apt-get install -yq --no-install-recommends "clang-20=$version" "lld-20=$version"
+        echo "BLOOD_CC=/usr/bin/clang-20" >> "$GITHUB_ENV"
+        /usr/bin/clang-20 --version

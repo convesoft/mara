@@ -1,0 +1,95 @@
+namespace mara.cli
+
+/// An input that an MCP call passes as a value. The CLI gives inputs as values of `--input`.
+pub enum Supplied {
+    /// One value.
+    Inline(str)
+    /// A JSON array of rows, which the request checks with its other inputs.
+    Rows(std.json.Value)
+}
+
+/// One value given for an option.
+@derive(Eq, Show)
+pub struct Given { pub option: str, pub value: str }
+
+/// The checked options and positional arguments of one request.
+pub struct Args {
+    /// The option values in the order given. The value of a flag is empty.
+    pub options: Vec<Given> = []
+    pub arguments: Vec<str> = []
+    /// The inputs of an MCP call, by name.
+    pub supplied: Vec<(str, Supplied)> = []
+    /// Whether the command line holds the direct-mode flag.
+    pub no_daemon: bool = false
+}
+
+/// Adds `value` of `option`, which the CLI, the daemon and MCP all check this way. Refuses it
+/// without naming the option, because each caller names it as its request does.
+pub fn Args.push(mut args: Args, option: Opt, value: str) fails { Refused } {
+    option.check.apply(value)?
+    if !option.repeatable && args.has(option.name) {
+        fail Refused { why: "given twice, but it takes one value" }
+    }
+    args.options.push(Given { option: option.name.clone(), value: value.clone() })
+}
+
+/// Whether the option `name` is given.
+pub fn Args.has(args: Args, name: str) -> bool { args.options.any({ given => given.option == name }) }
+
+// The readers below, like the tools in tool.blood, stay private to `mara.cli` until an operation or
+// the MCP server reads a request with them. They are functions and no companions, because another
+// file of the namespace cannot call a private companion.
+
+/// The first value of the option `name`, if given.
+priv fn value_of(args: Args, name: str) -> Option<str> {
+    for given in args.options { if given.option == name { return .Some(given.value.clone()) } }
+    .None
+}
+
+/// Every value of the option `name`, in the order given.
+priv fn values_of(args: Args, name: str) -> Vec<str> {
+    [given.value.clone() for given in args.options if given.option == name]
+}
+
+/// The records per page that the request asks for.
+priv fn limit_of(args: Args) -> u64 {
+    // `push` has checked the value.
+    if value_of(args, "limit") is .Some(text) { parse_number(text) ?? DEFAULT_LIMIT } else { DEFAULT_LIMIT }
+}
+
+/// Refuses a request without an option that `operation` needs, or with options that exclude one
+/// another. Call it before the operation does anything else. What an argument names, and the pair
+/// `--repository` and `--version` of `code add`, which it checks after its language, are left to the
+/// operation.
+pub fn Args.check_options(args: Args, operation: Operation) fails { Failure } {
+    for option in operation.options {
+        if option.required && !args.has(option.name) {
+            let purpose = match operation.id {
+                .QueryGate => ": the items to judge"
+                .QueryReport => ": the item whose outcome to explain"
+                _ => ""
+            }
+            fail Failure.usage("`${operation.name()}` needs `--${option.name} <${option.value}>`$purpose")
+        }
+    }
+    match operation.id {
+        .ItemUpdate => if args.options.all({ given => given.option == "project" || given.option == "format" }) {
+            fail Failure.usage("`item update` needs `--title`, `--field`, `--clear-field` or `--body`")
+        }
+        .QueryExecute | .QueryView => for paged in ["limit", "cursor"] {
+            if args.has("output") && args.has(paged) {
+                fail Failure.usage("`--$paged` picks a page, and `--output` writes every row: leave one of them out")
+            }
+        }
+        .DaemonStart => {
+            let (origin, project) = (args.has("allow-origin"), args.has("allow-project"))
+            if !args.has("http") && (origin || project) {
+                fail Failure.usage("`--allow-origin` and `--allow-project` need `--http`")
+            }
+            if args.has("http") && !(origin && project) {
+                fail Failure.usage("`--http` needs `--allow-origin <origin>` and `--allow-project <dir>`, each at least once")
+            }
+        }
+        _ => {}
+    }
+}

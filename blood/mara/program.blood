@@ -1,19 +1,50 @@
 /// What both programs run.
 namespace mara
 
-/// The exit status of a successful operation.
-priv const SUCCESS: u8 = 0
-/// The exit status of rejected arguments: nothing ran.
-priv const REJECTED: u8 = 2
-
-/// Answers the arguments, without the program's name, and returns the exit status.
+/// Answers `arguments`, without the program's name, and returns the exit status.
 pub fn run_program(arguments: Vec<std.bytes.Bytes>) -> u8 needs { std.sys.Stdio } {
-    if is_version_request(arguments) {
-        let _ = try std.sys.Stdio.write_out(engine.version_line())
-        return SUCCESS
+    let answer = answer_to(arguments)
+    let bytes = std.bytes.of_str(answer.text)
+    // A closed reader is a failed write, which Rust ignores here too.
+    let _ = if answer.on_stderr { try std.sys.Stdio.write_err_bytes(bytes) } else { try std.sys.Stdio.write_out(bytes) }
+    answer.status
+}
+
+/// What the program prints for a command line, and its exit status.
+@derive(Eq, Show)
+pub struct Answer {
+    pub text: str
+    pub on_stderr: bool
+    pub status: u8
+}
+
+/// Answers `arguments`, the words after the program's name.
+pub fn answer_to(arguments: Vec<std.bytes.Bytes>) -> Answer {
+    if is_version_request(arguments) { return Answer.text(engine.version_line()) }
+    let json = mara.cli.requests_json(arguments)
+    let outcome: Result<mara.cli.Request, mara.cli.Failure> = try { mara.cli.parse(arguments)? }
+    let result: Result<mara.cli.Response, mara.cli.Failure> = match outcome {
+        .Ok(request) => {
+            // The usage is the same text with `--format json`.
+            let .Some(operation) = request.operation else { return Answer.text(mara.cli.usage()) }
+            try { run(operation, request.args)? }
+        }
+        .Err(failure) => .Err(failure.clone())
     }
-    std.sys.Stdio.eprintln("mara: this build in Blood answers only `mara --version`; use the Rust build for everything else")
-    REJECTED
+    let reply = mara.cli.Reply.new(result, json)
+    let text = if json { "${reply.text}\n" } else { reply.text.clone() }
+    Answer { text, on_stderr: reply.failed && !json, status: reply.status }
+}
+
+priv fn Answer.text(move text: str) -> Answer {
+    Answer { text, on_stderr: false, status: mara.cli.SUCCESS }
+}
+
+/// Runs `operation`. An operation that is not ported is refused by its name, so none can answer for
+/// another.
+priv fn run(operation: mara.cli.Operation, args: mara.cli.Args) -> mara.cli.Response fails { mara.cli.Failure } {
+    args.check_options(operation)?
+    fail mara.cli.Failure.not_ported(operation)
 }
 
 /// The arguments that `host.c` passes, each ending in a NUL.

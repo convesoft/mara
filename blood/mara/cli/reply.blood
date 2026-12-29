@@ -1,0 +1,106 @@
+/// What a request prints: its result or its failure, for people or as JSON (`REQ-CLI-MCP-PARITY`).
+namespace mara.cli
+
+/// The exit status of a valid result, or of a successful operation.
+pub const SUCCESS: u8 = 0
+/// The exit status of an invalid result, or of a request that failed.
+pub const FAILURE: u8 = 1
+/// The exit status of rejected arguments: nothing ran.
+pub const REJECTED: u8 = 2
+
+/// The version of the JSON form of results and failures.
+pub const FORMAT_VERSION: u64 = 1
+
+/// The result of an operation.
+pub struct Response {
+    /// The JSON object, which MCP returns.
+    pub json: str
+    /// The text for people.
+    pub human: str
+    pub status: u8
+}
+
+/// Why a request gives no result.
+@derive(Eq, Show)
+pub struct Failure {
+    /// A stable name that callers can act on.
+    pub code: str
+    pub message: str
+    pub status: u8
+}
+
+/// Arguments that are rejected before anything runs.
+pub fn Failure.rejected(move message: str) -> Failure {
+    Failure { code: "invalid-argument", message, status: REJECTED }
+}
+
+/// The same for the command line, which points to the usage.
+pub fn Failure.usage(message: str) -> Failure { Failure.rejected("$message; run `mara` for the usage") }
+
+/// The answer to an operation that this build does not run yet. Nothing ran, so its status is that
+/// of rejected arguments.
+pub fn Failure.not_ported(operation: Operation) -> Failure {
+    Failure {
+        code: "unavailable-operation"
+        message: "this build in Blood does not run `${operation.name()}` yet; use the Rust build"
+        status: REJECTED
+    }
+}
+
+/// `{"format_version":1,"error":{"code","message","diagnostics"}}`.
+pub fn Failure.json(failure: Failure) -> str {
+    let out = "{\"format_version\":$FORMAT_VERSION,\"error\":{\"code\":"
+    push_json(mut out, failure.code)
+    out.push(",\"message\":")
+    push_json(mut out, failure.message)
+    // No failure has diagnostics until an operation reads a project.
+    out.push(",\"diagnostics\":[]}}")
+    out
+}
+
+/// `mara: error[<code>]: <message>`.
+pub fn Failure.human(failure: Failure) -> str { "mara: error[${failure.code}]: ${failure.message}\n" }
+
+/// Appends `text` as a JSON string in the form of the engine's results: `std.json` would write a
+/// backspace and a form feed as `\b` and `\f`.
+priv fn push_json(mut out: str, text: str) {
+    out.push("\"")
+    for c in text.chars() {
+        match c {
+            '"' => out.push("\\\"")
+            '\\' => out.push("\\\\")
+            '\n' => out.push("\\n")
+            '\r' => out.push("\\r")
+            '\t' => out.push("\\t")
+            _ => if c < ' ' {
+                out.push("\\u")
+                out.push_hex_u64(c.to_u64(), 4)
+            } else { out.push_scalar(c) }
+        }
+    }
+    out.push("\"")
+}
+
+/// What a request gives its caller.
+@derive(Eq, Show)
+pub struct Reply {
+    /// The JSON object without a line end, or the text for people.
+    pub text: str
+    /// Whether the request failed. MCP marks the result as an error, and the CLI prints the text
+    /// for people on standard error.
+    pub failed: bool
+    pub status: u8
+}
+
+pub fn Reply.new(outcome: Result<Response, Failure>, json: bool) -> Reply {
+    match outcome {
+        .Ok(response) => Reply {
+            text: if json { response.json.clone() } else { response.human.clone() }
+            failed: false, status: response.status
+        }
+        .Err(failure) => Reply {
+            text: if json { failure.json() } else { failure.human() }
+            failed: true, status: failure.status
+        }
+    }
+}

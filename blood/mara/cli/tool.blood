@@ -1,0 +1,188 @@
+/// The document operations as MCP tools: their descriptions, and the arguments of a call.
+namespace mara.cli
+
+/// A tool as `tools/list` describes it.
+pub struct Tool {
+    pub name: str
+    pub description: str
+    /// A JSON Schema whose members are in byte order, as the Rust server sends them.
+    pub input_schema: std.json.Value
+}
+
+// @mara implements REQ-CLI-MCP-PARITY
+/// One tool for each document operation. `per_call` adds the parameter `project`, which a server
+/// started with `--project` does not have.
+priv fn tools(per_call: bool) -> Vec<Tool> {
+    [tool(operation, per_call) for operation in operations() if is_document(operation)]
+}
+
+/// The document operation whose tool is `name`.
+priv fn find_tool(name: str) -> Option<Operation> {
+    for operation in operations() {
+        if is_document(operation) && tool_name(operation) == name { return .Some(operation.clone()) }
+    }
+    .None
+}
+
+priv fn tool(operation: Operation, per_call: bool) -> Tool {
+    let properties: Vec<(str, std.json.Value)> = []
+    let required: Vec<std.json.Value> = []
+    for argument in operation.arguments {
+        properties.push((argument.name.clone(), parameter("string", false, argument.help)))
+        required.push(json_text(argument.name))
+    }
+    for option in operation.options {
+        let schema = match option.kind {
+            // A file of the CLI's caller, and a flag, which no document operation has.
+            .Output | .Flag => continue
+            .Text => parameter("string", option.repeatable, option.help)
+            .Integer => parameter("integer", option.repeatable, option.help)
+            .Inputs => inputs_parameter(option.help)
+        }
+        properties.push((option.name.clone(), schema))
+        if option.required { required.push(json_text(option.name)) }
+    }
+    if per_call {
+        let help = "The project root, absolute or relative to the server's working directory. Without it, the project is found from the server's working directory upward."
+        properties.push((project_option().name, parameter("string", false, help)))
+    }
+    properties.sort_by { a, b => a.0.cmp(b.0) }
+    let members = std.json.object()
+    for property in properties { members.push(property.0, property.1) }
+    let schema = std.json.object()
+    schema.push("additionalProperties", .Bool { value: false })
+    schema.push("properties", members.finish())
+    if !required.is_empty() { schema.push("required", json_list(required)) }
+    schema.push("type", json_text("object"))
+    Tool { name: tool_name(operation), description: operation.summary.clone(), input_schema: schema.finish() }
+}
+
+/// The schema of a parameter of type `kind`, or of an array of them.
+priv fn parameter(kind: str, repeatable: bool, help: str) -> std.json.Value {
+    let schema = std.json.object()
+    schema.push("description", json_text(help))
+    if repeatable { schema.push("items", type_of(json_text(kind))) }
+    schema.push("type", json_text(if repeatable { "array" } else { kind }))
+    schema.finish()
+}
+
+/// The schema of [[Kind.Inputs]].
+priv fn inputs_parameter(help: str) -> std.json.Value {
+    let rows = std.json.object()
+    rows.push("items", type_of(json_list([json_text("array"), json_text("string"), json_text("integer")])))
+    rows.push("type", json_text("array"))
+    let value = std.json.object()
+    value.push("anyOf", json_list([type_of(json_text("string")), rows.finish()]))
+    let schema = std.json.object()
+    schema.push("additionalProperties", value.finish())
+    schema.push("description", json_text(help))
+    schema.push("type", json_text("object"))
+    schema.finish()
+}
+
+priv fn json_text(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+priv fn json_list(items: Vec<std.json.Value>) -> std.json.Value {
+    let list: buf<std.json.Value> = std.buf.new()
+    for item in items { list.push(item.clone()) }
+    .List { items: list }
+}
+
+priv fn type_of(kind: std.json.Value) -> std.json.Value {
+    let schema = std.json.object()
+    schema.push("type", kind)
+    schema.finish()
+}
+
+/// The checked arguments of a tool call.
+pub struct Call {
+    pub args: Args
+    /// The project that the call names.
+    pub project: Option<str>
+}
+
+// @mara implements REQ-CLI-MCP-PARITY
+/// Reads `given`, the JSON object of a call of `operation`, and checks each value as the CLI checks
+/// its own. A null stands for a parameter left out. Of several faults the first in the order of
+/// `given` is reported, so give an object that `engine.json.read` made, whose keys are sorted and
+/// each there once. `per_call` allows the parameter `project`.
+priv fn tool_args(operation: Operation, given: std.json.Value, per_call: bool) -> Call fails { Failure } {
+    let .Object { keys, values } = given else { fail Failure.rejected("the arguments are no object") }
+    let tool = tool_name(operation)
+    let args = Args {}
+    let project: Option<str> = .None
+    let arguments: Vec<Option<str>> = [.None for _ in operation.arguments]
+    for at in 0..keys.len() {
+        let name = keys.get(at).clone()
+        let value = values.get(at).clone()
+        if value.is_null() { continue }
+        let place: Option<u64> = .None
+        for index in 0..operation.arguments.len() {
+            if operation.arguments[index].name == name { place = .Some(index) }
+        }
+        if place is .Some(index) {
+            arguments[index] = .Some(text_parameter(name, value)?)
+            continue
+        }
+        if find_option(operation.options, name) is .Some(option) && option.kind != .Output {
+            if option.kind == .Inputs {
+                args.supplied = supplied_inputs(name, value)?
+            } else if option.repeatable {
+                let .List { items } = value else {
+                    let kind = if option.kind == .Integer { "integers" } else { "strings" }
+                    fail Failure.rejected("`$name` is an array of $kind")
+                }
+                for i in 0..items.len() { push_parameter(mut args, option, items.get(i))? }
+            } else { push_parameter(mut args, option, value)? }
+        } else if name != project_option().name {
+            fail Failure.rejected("unknown parameter `$name` of `$tool`")
+        } else if per_call {
+            project = .Some(text_parameter(name, value)?)
+        } else {
+            fail Failure.rejected("`project` is no parameter of a server started with `--project`, which serves that project only")
+        }
+    }
+    for index in 0..arguments.len() {
+        let .Some(value) = arguments[index].clone() else {
+            fail Failure.rejected("`$tool` needs `${operation.arguments[index].name}`")
+        }
+        args.arguments.push(value)
+    }
+    for option in operation.options {
+        if option.required && !args.has(option.name) { fail Failure.rejected("`$tool` needs `${option.name}`") }
+    }
+    Call { args, project }
+}
+
+priv fn text_parameter(name: str, value: std.json.Value) -> str fails { Failure } {
+    let .Some(text) = value.as_str() else { fail Failure.rejected("`$name` is a string") }
+    text
+}
+
+/// Adds one value of `option` in the form that the command line gives it.
+priv fn push_parameter(mut args: Args, option: Opt, value: std.json.Value) fails { Failure } {
+    let text = ""
+    if option.kind == .Integer {
+        if value.as_u64() is .Some(number) { text = "$number" }
+        else if value.as_i64() is .Some(number) { text = "$number" }
+        else { fail Failure.rejected("`${option.name}` is a whole number") }
+    } else { text = text_parameter(option.name, value)? }
+    args.push(option, text) catch { Refused { why } => fail Failure.rejected("`${option.name}`: $why") }
+}
+
+/// The inputs that the parameter `name` passes. A string is always one value, because MCP passes
+/// rows and no files.
+priv fn supplied_inputs(name: str, value: std.json.Value) -> Vec<(str, Supplied)> fails { Failure } {
+    let refused = Failure.rejected("`$name` is an object from each input's name to a string or to a list of rows")
+    let .Object { keys, values } = value else { fail refused }
+    let supplied: Vec<(str, Supplied)> = []
+    for at in 0..keys.len() {
+        let input = match values.get(at) {
+            .Str { value: text } => Supplied.Inline(text.clone())
+            .List { .. } => Supplied.Rows(values.get(at).clone())
+            _ => fail refused
+        }
+        supplied.push((keys.get(at).clone(), input))
+    }
+    supplied
+}

@@ -467,6 +467,7 @@ On each native platform that [Packages](#packages) lists for a published version
 
 - **Decision** Call the Linux interfaces through FFI. Apply [Landlock and seccomp](rules/decisions.mara.md#01M7K4XZPESXME0JGJMP2CAXPS) before starting Soufflé. If either fails, [refuse evaluation](rules/decisions.mara.md#01M7K4XZRS4DDAREPZSWC0WZF7) and name the step.
 - **Decision** Exercise the restrictions through the executable on Linux x64 and arm64. Check both a successful evaluation and a refused start.
+- **Decision** Until the executable evaluates programs, the [Blood launcher workflow](../.github/workflows/blood-launcher.yml) runs the launcher's tests with the real Soufflé on native x64 and arm64 kernels. It pins Blood and Clang, and rejects a cached report or one from another architecture. `dev blood test` needs Soufflé and `cc` for these tests.
 - **Rejected** Relying on the Rust unit tests alone. They run the Rust setup even when `MARA_BIN` names a different executable.
 
 ---
