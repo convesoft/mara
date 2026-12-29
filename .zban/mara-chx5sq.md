@@ -34,3 +34,11 @@ Use ADR-PORT-CALLS. Verify the supervisor retains cleanup records when a request
 
 - A run that hangs or is interrupted kills its daemons and removes its directories. Shown with an added case that never ends, and with SIGTERM.
 - The case of a daemon that closes every connection reads the request first. Without that, Rust itself answered with either `Broken pipe` or `Connection reset by peer`, and one run in the set failed for it.
+
+## Joined with the MCP server
+
+- On 31a2f96f: `dev verify blood` 141 of 141, `dev verify daemon` 90 of 90, `dev verify mcp` 226 of 226, `dev verify blood-cli` 0 differences, `dev blood test` 285 tests, `dev blood check` and `dev check` exit 0.
+- Both servers use one step export, one project selection and one function that runs operations.
+- What the daemon starts has the default action for SIGPIPE, as in Rust. Without the reset, its test fails.
+
+Ruled out: `client_tests.blood` among the host tests. Blood takes `Env.Fixed` for a use of the host, so the one test that provides it stands in `runtime_tests.blood`.
