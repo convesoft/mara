@@ -2,11 +2,12 @@
 //
 //   licenses.mjs METADATA TRIPLE MESSAGES
 //
-// METADATA is what `cargo metadata` said of the build. The texts come from the source directories that
-// Cargo compiled, through the generator and the
-// reviewed exceptions of the npm packages, and then from the folders inside a crate that those
-// exceptions do not name, such as the lock that tracing-core took from spin. It fails for a crate without a licence file, and for one
-// that Cargo's MESSAGES of the build name but the list does not.
+// METADATA is what `cargo metadata` said of the build, and MESSAGES what Cargo said while it ran. In both,
+// @WORK@ stands for the directory of METADATA, which may have moved since. The texts come from the source directories that
+// Cargo compiled, through the generator and the reviewed exceptions of the npm packages, and then from
+// the folders inside a crate that those exceptions do not name, such as the lock that tracing-core took
+// from spin. It fails for a crate without a licence file, and for one that MESSAGES name but the list
+// does not.
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -16,12 +17,14 @@ import {
 } from "../../packages/mara-npm/scripts/third-party-licenses.mjs";
 
 const [metadata, triple, messages] = process.argv.slice(2);
+const work = JSON.stringify(path.dirname(path.resolve(metadata))).slice(1, -1);
+const read = (file) => readFileSync(file, "utf8").replaceAll("@WORK@", () => work);
 const text = thirdPartyLicenses(
   path.dirname(metadata),
   ["mara-grammars"],
   "0.0.0",
   triple,
-  JSON.parse(readFileSync(metadata, "utf8")),
+  JSON.parse(read(metadata)),
 );
 // The generator ends with the notices of Soufflé, which is no part of these libraries.
 const souffle = souffleLicenses(triple);
@@ -29,7 +32,7 @@ if (!text.endsWith(souffle)) throw new Error("the generator no longer ends with 
 const crates = text.slice(0, -souffle.length);
 
 const listed = new Set([...crates.matchAll(/^- (\S+ \S+): /gm)].map(([, crate]) => crate));
-const built = readFileSync(messages, "utf8")
+const built = read(messages)
   .split("\n")
   .filter(Boolean)
   .map((line) => JSON.parse(line))

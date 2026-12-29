@@ -3,22 +3,26 @@
 //
 //   dev verify native
 //
-// With the argument `startup` it only starts the servers, pulls the images and cleans up, which the
-// check of a failed start uses.
-//
 // It builds what is missing in target/native/, then `mara` and scripts/native/probe/ with
 // scripts/blood in disposable copies, and runs both in the stock Ubuntu 22.04 for x64 and arm64,
-// one of them under QEMU. The probe parses with every pinned grammar and connects to servers on
-// this machine. It compares the collected license texts with the pinned archives. Controls that must
-// fail: programs for a newer glibc, with relative relocations or for a newer CPU, and changed
-// sources. A build elsewhere, among settings of the user that change code, must give the same files.
-// This does not show that the kernel of a real arm64 machine accepts `mara`, nor which code of curl
-// and OpenSSL was audited.
+// the one that is not this machine's under QEMU. The probe parses with every pinned grammar and
+// connects to servers on this machine. It compares the collected license texts with the pinned
+// archives. Controls that must fail: programs for a newer glibc, with relative relocations or for a
+// newer CPU, and changed sources. A build elsewhere, among settings of the user that change code, must
+// give the same files, and go on after a move. A build that lost a file, a link, a permission or a part
+// of its own record must repair that part alone. This does not show that the kernel of a real arm64
+// machine accepts `mara` when it runs on x64, nor which code of curl and OpenSSL was audited.
 //
-// It prints one JSON array with a row {id, expected, actual} for each check and exits as
-// `dev verify cli` does. Needs the tools of scripts/native/build.sh, a glibc above 2.35, Blood,
-// OpenSSL, rootless podman, and QEMU's static user emulation with its binfmt entry. It downloads
-// the image of Ubuntu each time.
+// Needs the tools of scripts/native/build.sh, a glibc above 2.35, Blood, OpenSSL, rootless Podman,
+// and QEMU's static user emulation with its binfmt entry for the other architecture. Each run
+// downloads the images of Ubuntu, and the first also the sources. Not part of `dev checks`.
+//
+// Duration: 2 min on 8 CPUs of a busy machine, and 1 to 3 min more for the first build.
+// Checks: 60. It prints one JSON array with a row {id, expected, actual} for each, writes it to
+// target/verify/native.json, and exits as `dev verify cli` does.
+//
+// With the argument `startup` it only starts the servers, pulls the images and cleans up, which the
+// check of a failed start uses.
 //
 // @mara verifies ADR-PORT-TARGETS
 // @mara verifies ADR-PORT-GRAMMARS
@@ -398,22 +402,37 @@ async function checkTarget(scratch, target, containers, args, folder) {
 async function checkControls(scratch, containers, folder) {
   const inside = path.join(folder, "controls");
   fs.mkdirSync(inside);
-  const clang = native("x64", "bin/clang");
-  const build = async (name, compiler, change) => {
+  // The architecture of this machine has the same name in Node. Its own Clang and C library build for
+  // no other one.
+  const host = os.arch();
+  const build = async (name, target, compiler, change) => {
     const workspace = new Workspace(scratch, name);
     change?.(workspace);
-    const built = await workspace.build(PROBE_PROGRAM, "x64", compiler);
+    const built = await workspace.build(PROBE_PROGRAM, target, compiler);
     const file = path.join(inside, name);
     fs.copyFileSync(built, file);
-    return { ...(await elf("x64", file)), name };
+    return elf(target, file);
   };
-  const run = async (name, options) => {
+  const run = async (name, target, options) => {
     const args = [`/w/controls/${name}`, "grammar", "rust", "/w/rust.wasm", "/w/rust.scm"];
-    return containers.run("x64", folder, [...args, "/w/rust.txt"], options);
+    return containers.run(target, folder, [...args, "/w/rust.txt"], options);
+  };
+  const wrapper = (name, line) => {
+    const file = path.join(scratch, name);
+    fs.writeFileSync(file, `#!/bin/sh\n${line}\n`, { mode: 0o755 });
+    return file;
   };
 
   const relocations = async () => {
-    const found = await build("relr", clang, (workspace) =>
+    // Blood asks for these relocations when it builds for its own machine, and against them for another
+    // one. That is measured on x64 alone, so elsewhere this turns the answer round if need be.
+    // Not named for Clang: then Blood would run the linker itself.
+    const clang = native(host, "bin/clang");
+    const turned =
+      'for a; do shift; [ "$a" != -Wl,-z,nopack-relative-relocs ] || a=-Wl,-z,pack-relative-relocs; ' +
+      `set -- "$@" "$a"; done; exec "${clang}" "$@"`;
+    const packing = host === "x64" ? clang : wrapper("packing-cc", turned);
+    const found = await build("relr", host, packing, (workspace) =>
       edit(workspace.file("scripts/blood"), "BLOOD_NO_RELR=1", "BLOOD_NO_RELR=0"),
     );
     row(
@@ -421,7 +440,7 @@ async function checkControls(scratch, containers, folder) {
       { status: 1, refused: ["version GLIBC_ABI_DT_RELR", "DT_RELR"] },
       { status: found.status, refused: found.refused },
     );
-    const { status, stdout, stderr } = await run("relr");
+    const { status, stdout, stderr } = await run("relr", host);
     row(
       "controls/run-relocations",
       { status: 1, stdout: "", says: true },
@@ -430,19 +449,19 @@ async function checkControls(scratch, containers, folder) {
   };
   // This machine's own C library and shared libgcc, with the same libraries.
   const newer = async () => {
-    const directory = path.join(scratch, "host");
-    fs.mkdirSync(directory);
-    const wrapper = path.join(directory, "clang");
-    const flags = `-isystem "${native("x64", "include")}" -L"${native("x64", "lib")}"`;
-    fs.writeFileSync(wrapper, `#!/bin/sh\nexec clang ${flags} "$@"\n`, { mode: 0o755 });
-    const { status, refused } = await build("newer", wrapper);
+    const flags = `-isystem "${native(host, "include")}" -L"${native(host, "lib")}"`;
+    const { status, refused } = await build(
+      "newer",
+      host,
+      wrapper("host-clang", `exec clang ${flags} "$@"`),
+    );
     const above = refused.filter((text) => /^GLIBC_[\d.]+ is above 2\.35$/.test(text));
     row(
       "controls/elf-newer-glibc",
       { status: 1, above: true, shared: true },
       { status, above: above.length > 0, shared: refused.includes("library libgcc_s.so.1") },
     );
-    const answer = await run("newer");
+    const answer = await run("newer", host);
     row(
       "controls/run-newer-glibc",
       { status: 1, stdout: "", says: true },
@@ -453,11 +472,12 @@ async function checkControls(scratch, containers, folder) {
       },
     );
   };
+  // For x64 on every machine, since the emulator chooses the processor.
   const processor = async () => {
-    await build("cpu", clang, (workspace) =>
+    await build("cpu", "x64", native("x64", "bin/clang"), (workspace) =>
       edit(workspace.file("scripts/blood"), "BLOOD_CPU=generic", "BLOOD_CPU=x86-64-v3"),
     );
-    const { status, stdout } = await run("cpu", { cpu: TARGETS.x64.cpu });
+    const { status, stdout } = await run("cpu", "x64", { cpu: TARGETS.x64.cpu });
     // SIGILL
     row("controls/run-newer-cpu", { status: 128 + 4, stdout: "" }, { status, stdout });
   };
@@ -611,27 +631,69 @@ function copyBuild(root) {
   return file;
 }
 
-/** The files below `folder` that two directories do not have in common, byte for byte. */
-function differences(one, other, folder) {
-  const read = (root) => {
+/** copyBuild with a copy of the finished build for x64, times and permissions included. */
+async function copyBuilt(root) {
+  const file = copyBuild(root);
+  fs.mkdirSync(file("target/native"), { recursive: true });
+  await must("cp", ["-a", "--reflink=auto", native("x64"), file("target/native")]);
+  return file;
+}
+
+/**
+ * The files and links below the `folders` of a build, each with its permissions and checksum or with its
+ * target. It reads one file after another, so that the servers of this process can answer in between.
+ */
+async function contents(root, folders) {
+  const found = new Map();
+  for (const folder of folders) {
     const base = path.join(root, folder);
-    if (!fs.existsSync(base)) return new Map();
-    const files = fs.readdirSync(base, { recursive: true, withFileTypes: true });
-    return new Map(
-      files
-        .filter((entry) => entry.isFile())
-        .map((entry) => path.join(entry.parentPath, entry.name))
-        .map((file) => [path.relative(root, file), fs.readFileSync(file)]),
-    );
-  };
-  const [a, b] = [read(one), read(other)];
+    if (!fs.existsSync(base)) continue;
+    for (const entry of fs.readdirSync(base, { recursive: true, withFileTypes: true })) {
+      const file = path.join(entry.parentPath, entry.name);
+      const name = path.relative(root, file);
+      if (entry.isSymbolicLink()) found.set(name, `link to ${fs.readlinkSync(file)}`);
+      else if (entry.isFile()) {
+        const bytes = await fs.promises.readFile(file);
+        found.set(name, `${fs.statSync(file).mode} ${sha256(bytes)}`);
+      }
+    }
+  }
+  return found;
+}
+
+/** What a build for x64 below `root` has otherwise than the finished one, or does not have. */
+async function differences(root) {
+  const folders = ["bin", "lib", "include", "licenses", "sysroot"];
+  finished ??= contents(native("x64"), folders);
+  const a = await finished;
+  const b = await contents(path.join(root, "target/native/x64"), folders);
   const names = [...new Set([...a.keys(), ...b.keys()])].sort();
-  return names.filter((name) => !a.has(name) || !b.has(name) || !a.get(name).equals(b.get(name)));
+  return names.filter((name) => a.get(name) !== b.get(name));
+}
+/** The contents of the finished build, which stay the same during the checks. */
+let finished;
+
+/** Runs the build for x64 below `root` again. It must build only the parts `built`, and lack nothing. */
+async function checkRepair(id, root, built, env = process.env) {
+  const { status, stderr } = await command(path.join(root, "scripts/native/build.sh"), ["x64"], {
+    env,
+  });
+  if (status !== 0) console.error(stderr);
+  row(
+    id,
+    { status: 0, built, different: [] },
+    {
+      status,
+      built: [...stderr.matchAll(/built (\w+) for x64/g)].map(([, name]) => name),
+      different: await differences(root),
+    },
+  );
 }
 
 /**
  * A whole build for x64 in another directory, outside any repository, and among settings of the
- * user, each of which would change its code. It must give the files of the build without them.
+ * user, each of which would change its code. It must give the files of the build without them. Then it
+ * moves, and must go on without the directory that it was built in.
  */
 async function checkSettings(scratch, jobs) {
   const file = copyBuild(path.join(scratch, "settings"));
@@ -654,10 +716,13 @@ async function checkSettings(scratch, jobs) {
   const build = file("scripts/native/build.sh");
   const { status, stderr } = await command(build, ["x64"], { env, timeout: 1_800_000 });
   if (status !== 0) console.error(stderr);
-  const different = ["lib", "include", "licenses"].flatMap((folder) =>
-    differences(native("x64"), file("target/native/x64"), folder),
-  );
+  const different = await differences(file("."));
   row("controls/settings-of-the-user", { status: 0, different: [] }, { status, different });
+
+  const moved = path.join(scratch, "moved");
+  fs.renameSync(path.join(scratch, "settings"), moved);
+  fs.rmSync(path.join(moved, "target/native/x64/licenses/crates.txt"), { force: true });
+  await checkRepair("controls/moved-build", moved, ["notices"], env);
 }
 
 /** A start that fails because podman may not pull the images. It must end and leave nothing. */
@@ -682,28 +747,34 @@ async function checkStartup(scratch) {
 
 /** What is lost after a finished build comes back, and nothing else is built again. */
 async function checkLosses(scratch) {
-  const file = copyBuild(path.join(scratch, "losses"));
-  fs.cpSync(native("x64"), file("target/native/x64"), {
-    recursive: true,
-    verbatimSymlinks: true,
-    mode: fs.constants.COPYFILE_FICLONE,
-  });
-  fs.rmSync(file("target/native/x64/licenses/crates.txt"));
-  fs.appendFileSync(file("target/native/x64/licenses/glibc.txt"), "changed");
-  fs.rmSync(file("target/native/x64/bin/clang"));
-  const { status, stderr } = await command(file("scripts/native/build.sh"), ["x64"]);
-  if (status !== 0) console.error(stderr);
-  row(
-    "controls/lost-output",
-    { status: 0, built: ["notices"], different: [] },
-    {
-      status,
-      built: [...stderr.matchAll(/built (\w+) for x64/g)].map(([, name]) => name),
-      different: ["bin", "lib", "include", "licenses"].flatMap((folder) =>
-        differences(native("x64"), file("target/native/x64"), folder),
-      ),
-    },
-  );
+  const loss = async (id, built, damage) => {
+    const file = await copyBuilt(path.join(scratch, id));
+    damage((name) => file(`target/native/x64/${name}`));
+    await checkRepair(`controls/${id}`, file("."), built);
+  };
+  await all([
+    loss("lost-output", ["notices"], (file) => {
+      fs.rmSync(file("licenses/crates.txt"));
+      fs.appendFileSync(file("licenses/glibc.txt"), "changed");
+      fs.rmSync(file("bin/clang"));
+    }),
+    // A link to a directory.
+    loss("lost-link", ["sysroot"], (file) => fs.unlinkSync(file("sysroot/lib"))),
+    // The record of what a part wrote ends early, and a file that it no longer names is gone.
+    loss("lost-record", ["notices"], (file) => {
+      for (const name of fs
+        .readdirSync(file("work"))
+        .filter((name) => name.startsWith("notices.s"))) {
+        const [first] = fs.readFileSync(file(`work/${name}`), "utf8").split("\n");
+        fs.writeFileSync(file(`work/${name}`), `${first}\n`);
+      }
+      fs.rmSync(file("licenses/glibc.txt"));
+    }),
+    loss("lost-permission", [], (file) => fs.chmodSync(file("bin/clang"), 0o644)),
+    loss("lost-permission-of-a-part", ["sysroot"], (file) =>
+      fs.chmodSync(file("build/clang"), 0o644),
+    ),
+  ]);
 
   const downloads = path.join(scratch, "downloads");
   fs.mkdirSync(downloads);
@@ -722,32 +793,28 @@ async function checkLosses(scratch) {
 /** scripts/native/build.sh with changed sources, in copies that hold its finished build. */
 async function checkSources(scratch) {
   const refusal = async (id, says, change) => {
-    const file = copyBuild(path.join(scratch, `sources-${id}`));
-    // Without the parts that take time to copy, so that only a changed one runs.
-    const work = native("x64", "work");
-    fs.mkdirSync(file("target/native/x64/work"), { recursive: true });
-    for (const name of fs.readdirSync(work).filter((name) => name.endsWith(".stamp"))) {
-      fs.copyFileSync(path.join(work, name), file(`target/native/x64/work/${name}`));
-      const sums = file(`target/native/x64/work/${name.replace(".stamp", ".sums")}`);
-      fs.writeFileSync(sums, `${sha256("")}  /dev/null\n`);
-    }
+    const file = await copyBuilt(path.join(scratch, `sources-${id}`));
     // The compiler of the finished build, which must not outlive a failed one.
     const compiler = file("target/native/x64/bin/clang");
-    fs.mkdirSync(path.dirname(compiler));
-    fs.copyFileSync(native("x64", "bin/clang"), compiler);
+    const libraries = file("target/native/x64/lib");
+    // A library that is written again has another time, even with the same bytes.
+    const times = () =>
+      fs
+        .readdirSync(libraries)
+        .map((name) => `${name} ${fs.statSync(path.join(libraries, name)).mtimeMs}`);
+    const before = times();
     const env = { ...process.env, XDG_CACHE_HOME: file("cache") };
     const downloads = file("cache/mara-build/native");
     fs.mkdirSync(downloads, { recursive: true });
     change({ file, downloads, env });
     const { status, stderr } = await command(file("scripts/native/build.sh"), ["x64"], { env });
-    const libraries = file("target/native/x64/lib");
     row(
       `sources/${id}`,
       { refused: true, says: true, libraries: [], compiler: false },
       {
         refused: status !== 0,
         says: stderr.includes(says),
-        libraries: fs.readdirSync(libraries),
+        libraries: times().filter((library) => !before.includes(library)),
         compiler: fs.existsSync(compiler),
       },
     );
@@ -782,7 +849,8 @@ async function checkSources(scratch) {
     }),
     // The same files in other bytes, among good archives.
     refusal("recompressed-crate", `/${crate}: delete it`, ({ file, downloads }) => {
-      fs.rmSync(file("target/native/x64/work/grammars.stamp"));
+      for (const name of ["grammars.stamp", "crates"])
+        fs.rmSync(file(`target/native/x64/work/${name}`), { recursive: true });
       for (const name of fs.readdirSync(DOWNLOADS).filter((name) => name !== crate))
         fs.symlinkSync(path.join(DOWNLOADS, name), path.join(downloads, name));
       const bytes = gunzipSync(fs.readFileSync(path.join(DOWNLOADS, crate)));

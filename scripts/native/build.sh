@@ -17,8 +17,8 @@
 # ${XDG_CACHE_HOME:-~/.cache}/mara-build/native/. No flags or other settings of the caller reach the
 # build, and neither do the configuration and the crates of the user's Cargo. JOBS sets the number of
 # jobs. A part is not built again while its inputs are the same and all that it wrote is still there
-# unchanged. Needs cargo, node, clang, lld, llvm-ar,
-# llvm-ranlib, cmake, make, perl, curl, jq, tar, xz and zstd.
+# unchanged: files, links and permissions. Needs cargo, node, clang, lld, llvm-ar, llvm-ranlib, cmake,
+# make, perl, curl, jq, tar, xz and zstd.
 set -euo pipefail
 unset CDPATH
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -101,22 +101,30 @@ declare -A outputs=(
         licenses/glibc.txt licenses/rust-library-more.txt licenses/crates.txt"
 )
 
-# The checksum of each file that the step NAME wrote. Fails if one of its outputs is missing.
+# written NAME: all that the step NAME wrote, each file with its checksum, each link with its target, and
+# the permissions of both and of the directories. Fails if one of its outputs is missing.
 written() {
-    cd "$out"
     # The paths hold no spaces.
     # shellcheck disable=SC2086
-    find ${outputs[$1]} -xtype f -print0 | sort -z | xargs -0 sha256sum
+    cd "$out" && find ${outputs[$1]} -printf '%y %m %p %l\n' | sort &&
+        find ${outputs[$1]} -type f -print0 | sort -z | xargs -0 sha256sum
+}
+
+# stamp NAME KEY: what the stamp of the step NAME holds while its outputs are those that it wrote from
+# the inputs KEY. It names no list that could lose a line.
+stamp() {
+    local sum
+    sum=$(written "$1" | sha256sum) && printf '%s\n' "inputs $2" "outputs $sum"
 }
 
 # step NAME INPUT...: runs the function NAME, unless the same inputs built it before and what it wrote
 # is still there.
 step() {
-    local name=$1 key
+    local name=$1 key now
     shift
     key=$({ clang --version; cat "$here/build.sh" "$here/sources.tsv" "$@"; } | sha256sum)
-    if [[ -f $work/$name.stamp && $(<"$work/$name.stamp") == "$key" ]] &&
-        (cd "$out" && sha256sum --status -c "$work/$name.sums") 2>/dev/null; then return; fi
+    if [[ -f $work/$name.stamp ]] && now=$(stamp "$name" "$key" 2>/dev/null) &&
+        [[ $(<"$work/$name.stamp") == "$now" ]]; then return; fi
     rm -f "${work:?}/${name:?}.stamp" "${out:?}/bin/clang"
     # Not in a condition, where `set -e` would not hold inside the function.
     ("$name") >"$work/$name.log" 2>&1 &
@@ -124,8 +132,8 @@ step() {
         tail -n 30 "$work/$name.log" >&2
         fail "cannot build $name for $target; the whole log is $work/$name.log"
     fi
-    (written "$name") >"$work/$name.sums" || fail "$name for $target did not write all its files"
-    printf '%s\n' "$key" >"$work/$name.stamp"
+    now=$(stamp "$name" "$key") || fail "$name for $target did not write all its files"
+    printf '%s\n' "$now" >"$work/$name.stamp"
     echo "build-native: built $name for $target" >&2
 }
 
@@ -297,6 +305,11 @@ EOF
     wasmtime=$(jq -er 'select(.reason == "build-script-executed" and (.package_id | contains("wasmtime-c-api-impl@"))).out_dir' "$work/cargo.json")
     rm -rf "${out:?}"/include/{tree_sitter,wasmtime,wasmtime.h,wasmtime.hh,wasm.h,wasm.hh,wasi.h,doc-wasm.h}
     cp -r "$tree_sitter/include/tree_sitter" "$wasmtime/include/." "$out/include/"
+    # `notices` reads both, perhaps after the directory was copied or moved.
+    for file in "$metadata" "$work/cargo.json"; do
+        jq -c --arg work "$work" '(.. | strings) |= (split($work) | join("@WORK@"))' "$file" >"$file.new"
+        mv -f "$file.new" "$file"
+    done
     # More than a gigabyte.
     rm -rf "${work:?}"/{cargo,cargo-home,rust}
 }
@@ -340,8 +353,7 @@ wait "$transport" || status=1
 [[ $status == 0 ]] || exit 1
 step notices "${crates[@]}" "$here/licenses.mjs" "$root/packages/mara-npm/licenses/gcc/"* \
     "$root/packages/mara-npm/scripts/third-party-licenses.mjs"
-if ! cmp -s "$out/build/clang" "$out/bin/clang"; then
-    cp "$out/build/clang" "$out/bin/clang.new"
-    mv -f "$out/bin/clang.new" "$out/bin/clang"
-fi
+# Every time, whatever became of its bytes or permissions.
+install -m 755 "$out/build/clang" "$out/bin/clang.new"
+mv -fT "$out/bin/clang.new" "$out/bin/clang"
 echo "$out/bin/clang"
