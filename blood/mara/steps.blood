@@ -20,6 +20,7 @@ pub const CALL: u32 = 4
 pub const GUIDE: u32 = 5
 
 /// What a step does with `input`, to the address of its answer.
+// @mara implements ADR-PORT-CALLS
 pub fn answer_step(which: u32, input: [u8]) -> u64 needs { Memory } {
     provide { Json.Engine, mara.cli.Registry.Table } {
         step_result(match which {
