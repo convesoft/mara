@@ -1,10 +1,11 @@
 ---
-title: Decide whether daemon stop may report success before the daemon has ended
+title: Check in Blood that a daemon has ended when stop gets no answer
 status: todo
 type: task
 tags:
-  - maintainer
   - slop-audit
+  - blood
+parent: mara-2h3wx1
 discovered_from: mara-j9fkvv
 created_at: 2026-12-26T08:04:39Z
 ---
@@ -25,5 +26,9 @@ created_at: 2026-12-26T08:04:39Z
 
 **Recommendation.** Option 1. A script that replaces the binary or removes the runtime directory after `stop` relies on the first sentence. The normal path costs nothing, because the check runs only after a connection that closed without an answer. The case is rare: it needs a daemon that cannot start a thread, or a panic in the thread of the connection.
 
-- [ ] Choose an option.
-- [ ] Change `docs/daemon.mara.md`, and `stop_daemon` with a test beside those of `crates/mara/tests/daemon/answers.rs` if the choice is option 1.
+- [x] Choose an option.
+- [ ] Build option 1 in Blood with a test, and change `docs/daemon.mara.md`.
+
+## Decision of 2026-12-29
+
+The maintainer approved the recommended option for the Blood version alone. Rust stays unchanged. ADR-PORT-APPROVED-DIFFERENCES records it. The daemon is on main, so this is a change of its own, with docs/daemon.mara.md.

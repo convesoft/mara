@@ -1,12 +1,13 @@
 ---
 title: Decide which text after the title of a passed LSpec test Mara accepts
-status: todo
+status: done
 type: task
 tags:
   - maintainer
   - slop-audit
 discovered_from: mara-z9tqq2
 created_at: 2026-12-25T22:18:54Z
+closed_at: 2026-12-29T13:41:07Z
 ---
 
 **Question.** Should `mara results read --reporter lspec` limit the dim text that it accepts between the title of a passed test and its time?
@@ -24,5 +25,13 @@ created_at: 2026-12-25T22:18:54Z
 
 **Recommendation.** Option 1. Only an author who writes LSpec's own escape sequences into a title meets the problem, while option 2 can refuse valid reports.
 
-- [ ] Choose an option.
-- [ ] Record it in ADR-LSPEC-CONSOLE-REPORT, and change `crates/mara/src/cli/results/lspec.rs` if the choice is option 2.
+- [x] Choose an option.
+- [x] Record it in ADR-LSPEC-CONSOLE-REPORT, and change `crates/mara/src/cli/results/lspec.rs` if the choice is option 2.
+
+## Decision of 2026-12-29
+
+The maintainer chose option 1. The reader stays as it is.
+
+## Summary of Changes
+
+ADR-LSPEC-CONSOLE-REPORT and the LSpec section of docs/results.mara.md state the limit. Check: `mara project validate`.

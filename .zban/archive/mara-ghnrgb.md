@@ -1,12 +1,13 @@
 ---
 title: Decide whether project convert refuses an unlistable directory below a name that is not UTF-8
-status: todo
+status: cancelled
 type: task
 tags:
   - maintainer
   - slop-audit
 discovered_from: mara-3k07ma
 created_at: 2026-12-26T09:18:40Z
+closed_at: 2026-12-29T13:41:09Z
 ---
 
 **Question.** Should `mara project convert` refuse a project in which it cannot list a directory whose name, or the name of a directory above it, is not UTF-8?
@@ -24,3 +25,7 @@ created_at: 2026-12-26T09:18:40Z
 
 - [ ] Choose an option and state it under "Conversion mapping".
 - [ ] For option 1, report the error in `unreadable` and add a test.
+
+## Reasons for Cancelling
+
+The maintainer decided on 2026-12-29 to change nothing. The converter stays only in Rust, and defects of Rust are not fixed. Accepted risk: a document below an unreadable directory whose name is not UTF-8 is left out without a word.

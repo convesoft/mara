@@ -264,7 +264,7 @@ Query the rows as for nextest. See [what Mara reads from each runner](#what-mara
 - Use `--color`. Without colors, Mara cannot tell a title from the text after it, and refuses the report.
 - Two tests with equal groups and titles are `ambiguous`, also in two files. A test that runs several times under one name, as in a loop, is `pass` only when every run passed.
 - `mara results read` refuses a report that lacks its last line, holds other tests than that line counts, or has a line in a run that LSpec does not write there.
-- Keep terminal colors out of titles, messages and skip reasons. Mara cannot tell them from those of LSpec, and refuses the report. The output of a test and the details of a failure can have colors.
+- Keep terminal colors out of titles, messages and skip reasons. Mara cannot tell them from those of LSpec, and refuses the report. It cannot see one case: when the title of a passed test ends in dim text, that end looks like the result of a property and is missing from the title. The output of a test and the details of a failure can have colors.
 - Give each executable its own report and its own `mara results read`, with its own sources. To query them in one request, join the lists.
 
 | LSpec | [State](#read-the-states) |
@@ -790,6 +790,8 @@ In a lean project, `tests-passed` passes a named contract only when it has a lin
 - **Decision** LSpec is the runner for Lean 4. Read the output of its own console, because it writes no other report. Its last line counts the tests, and each line has a known form, so Mara refuses a report that ends early or that it reads differently.
 - **Decision** Require the colors. They mark where a title ends. Without them, `adds: twice` can be a title or a title with a message. Refuse a title, message or reason with colors of its own, because it could look like the lines of other tests.
 - **Decision** Require `--source`. The report names no file, so the caller says where the tests can be. Mara looks for each case in all of these files, and a name that two tests have proves neither.
+- **Accepted limit** Mara reads dim text between the title of a passed test and its time as the result of a property. A title that itself ends in dim text has the same bytes, so Mara leaves that end out of the title.
+- **Rejected** Accepting only LSpec's own `(<n> tests, seed <n>)` there. A project's `IsTest` instance can print any summary, and Mara would refuse its valid report.
 - **Rejected** Looking for a case's name in every Lean file. A case could count for a test that another executable runs.
 - **Rejected** A `TestProcessor` of Mara's own that writes JSON. Each project would load another package.
 - **Rejected** The place that a failed test prints. It is that of the assertion, and a test that passed prints none.

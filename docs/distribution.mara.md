@@ -765,6 +765,27 @@ On each native platform that [Packages](#packages) lists for a published version
 
 ---
 
+<a id="01MB10F395YNR45R25EBQC6WYX"></a>
+
+### Let Blood differ from Rust where the maintainer chose another behavior
+
+| Type | Decision |
+| --- | --- |
+| ID | ADR-PORT-APPROVED-DIFFERENCES |
+| Status | Accepted |
+
+- **Decision** The maintainer settled seven open questions about Mara's behavior on 2026-12-29 for the Blood build alone. Rust and its tests stay unchanged. The comparison expects exactly these differences, states both answers and refuses every other one. The change that builds a behavior also describes it on its page.
+- **Decision** Input whose type cannot be determined: report `io-error` at a directory entry where an input could be, and count the entry as code that may be missing. A rename or deletion that could miss a marker there is refused (mara-vh5nxn).
+- **Decision** Output that cannot be written: print `cannot write the output` with the cause on standard error. Exit with 1 where the status would have been 0, and keep 1 and 2. A closed pipe stays silent and keeps its status. The files of an edit may already be on disk (mara-ej5yqc).
+- **Decision** Proxy variable that is not UTF-8: refuse the fetch with `fetch-failed` before any connection. An absent or empty variable stays ignored (mara-56dyfj).
+- **Decision** Connection of `daemon stop` that closes without an answer: check for at most 10 s that the daemon has ended, then fail with `io-error` (mara-cxa3hz).
+- **Decision** Vitest `message` of a file: count every value other than an empty text, null or an absent one as an error of the file (mara-ac7v7t).
+- **Decision** Soufflé messages that cannot be read: name the time or output-size limit that stopped the run. Do not say that Soufflé aborted when only its messages could not be read (mara-0m22v6).
+- **Decision** Metadata that `project init` cannot read: name the cause, and keep `is not a directory` for a path that is another kind of file (mara-r12x8t).
+- **Rejected** Changing the Rust build too. The maintainer fixes no defect there, and an unchanged reference keeps the comparison simple.
+
+---
+
 <a id="01MAYTN4TGFE3ZKBQ253D0108J"></a>
 
 ### Give each checkout a Blood store and two native entry points

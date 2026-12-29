@@ -1,6 +1,6 @@
 ---
 title: Decide whether the release workflow's test keeps its reader of Bash
-status: todo
+status: done
 type: task
 priority: low
 tags:
@@ -8,6 +8,7 @@ tags:
   - maintainer
 discovered_from: mara-v4r24b
 created_at: 2026-12-26T22:19:06Z
+closed_at: 2026-12-29T13:41:11Z
 ---
 
 **Question for the maintainer:** should `packages/mara-npm/tests/workflow.test.ts` keep the code that tells a step that only prints from one that does work?
@@ -25,5 +26,9 @@ Keep it until it first costs a release change, then replace it.
 
 Checked: read at `40e41cec`.
 
-- [ ] Get the maintainer's decision
-- [ ] For option 2, file the issue that replaces it
+- [x] Get the maintainer's decision
+- [x] For option 2, file the issue that replaces it
+
+## Decision of 2026-12-29
+
+The maintainer chose option 1. The reader stays until it first costs a release change. Whoever meets that replaces it with a fixed form. No code changed.

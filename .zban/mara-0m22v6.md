@@ -1,11 +1,14 @@
 ---
-title: Decide which cause a query names when Soufflé's messages cannot be read
+title: Name the real cause in Blood when Soufflé's messages cannot be read
 status: todo
 type: bug
 priority: low
 tags:
   - slop-audit
-  - maintainer
+  - blood
+parent: mara-2h3wx1
+blocked_by:
+  - mara-e3swe7
 created_at: 2026-12-26T11:29:34Z
 ---
 
@@ -24,5 +27,9 @@ See REQ-EXPLAIN-OUTCOMES and REQ-PROGRAM-FAULTS-REPORTED in [evaluation](../docs
 
 Checked: read at `ac3da879`, not reproduced.
 
-- [ ] Get the maintainer's decision
-- [ ] Each of the two cases names its cause as decided, and a test covers it
+- [x] Get the maintainer's decision
+- [ ] Each of the two cases names its cause in Blood, and a test covers it
+
+## Decision of 2026-12-29
+
+The maintainer approved the recommended option for the Blood version alone. Rust stays unchanged. ADR-PORT-APPROVED-DIFFERENCES records it. It is built with or after mara-e3swe7.

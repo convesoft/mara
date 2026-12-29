@@ -1,10 +1,13 @@
 ---
-title: Decide what project init says when it cannot read the metadata of its directory
+title: Name the cause in Blood when project init cannot read its directory
 status: todo
 type: task
 tags:
-  - maintainer
   - slop-audit
+  - blood
+parent: mara-2h3wx1
+blocked_by:
+  - mara-jpg7cn
 discovered_from: mara-zz9pa8
 created_at: 2026-12-26T08:00:52Z
 ---
@@ -24,5 +27,9 @@ created_at: 2026-12-26T08:00:52Z
 
 **Recommendation.** Option 1. It changes only the text of an error that a race can cause.
 
-- [ ] Choose an option.
-- [ ] For option 1, change `root` and add the test to `crates/mara/tests/init.rs`.
+- [x] Choose an option.
+- [ ] Build option 1 in Blood and test the message with a directory without search permission.
+
+## Decision of 2026-12-29
+
+The maintainer approved the recommended option for the Blood version alone. Rust stays unchanged. ADR-PORT-APPROVED-DIFFERENCES records it. It is built with mara-jpg7cn.

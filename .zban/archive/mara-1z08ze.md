@@ -1,6 +1,6 @@
 ---
 title: Decide whether types should carry the invariants of 24 remaining guards
-status: todo
+status: cancelled
 type: task
 priority: low
 tags:
@@ -8,6 +8,7 @@ tags:
   - maintainer
 discovered_from: mara-v4r24b
 created_at: 2026-12-26T22:19:06Z
+closed_at: 2026-12-29T13:41:09Z
 ---
 
 **Question for the maintainer:** should types be added so that these guards against states that cannot occur can go? #421 and #426 removed the guards that needed no new type. They kept these, because removing one without the type needs an `expect`, an index or an unchecked subtraction, which turns a quiet fallback into a possible panic. Adding a type is a design change.
@@ -53,3 +54,7 @@ Checked: each guard was found at its line. That its state cannot occur is the fi
 
 - [ ] Get the maintainer's decision for each type
 - [ ] File an issue for each type to add
+
+## Reasons for Cancelling
+
+The maintainer decided on 2026-12-29 against redesigning the types in Rust. The guards are harmless, and Blood is meant to replace that code.

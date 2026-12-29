@@ -1,10 +1,13 @@
 ---
-title: Decide whether a proxy variable that is not UTF-8 refuses a grammar fetch
+title: Refuse a grammar fetch in Blood when a proxy variable is not UTF-8
 status: todo
 type: bug
 tags:
-  - maintainer
   - slop-audit
+  - blood
+parent: mara-2h3wx1
+blocked_by:
+  - mara-19zxmv
 discovered_from: mara-1yj4gm
 created_at: 2026-12-25T23:23:00Z
 ---
@@ -28,5 +31,9 @@ This prints `Connection refused`, so Mara did try to connect. A proxy URL that i
 
 **Recommendation.** Option 1. It follows the page, and a direct connection that the user did not ask for is the worse surprise.
 
-- [ ] Choose an option.
-- [ ] For option 1, read the variable with `std::env::var_os` in `usable_proxy` and say in the message that the value is not UTF-8. Add the case to `refuses_a_file_that_is_no_valid_module_and_an_unusable_proxy` in `crates/mara/tests/code/add.rs`. An absent or empty variable stays ignored: the tests of `code add` pass through the absent one, and the empty one needs a case.
+- [x] Choose an option.
+- [ ] Build option 1 in Blood with a test for an unreadable, an absent and an empty variable.
+
+## Decision of 2026-12-29
+
+The maintainer approved the recommended option for the Blood version alone. Rust stays unchanged. ADR-PORT-APPROVED-DIFFERENCES records it. It is built with mara-19zxmv.

@@ -1,10 +1,13 @@
 ---
-title: Decide how Mara reads a Vitest file error whose message is no text
+title: Keep a Vitest file error in Blood whose message is no text
 status: todo
 type: bug
 tags:
-  - maintainer
   - slop-audit
+  - blood
+parent: mara-2h3wx1
+blocked_by:
+  - mara-5k4t86
 discovered_from: mara-z9tqq2
 created_at: 2026-12-25T22:30:09Z
 ---
@@ -27,5 +30,9 @@ REQ-READ-TEST-REPORT asks for rows "for every case and attempt" and for a refusa
 
 **Recommendation.** Option 1.
 
-- [ ] Choose an option.
-- [ ] Change `crates/mara/src/cli/results/vitest.rs` and add both reports to the `results` suite.
+- [x] Choose an option.
+- [ ] Build option 1 in the Blood reader and test it with both reports.
+
+## Decision of 2026-12-29
+
+The maintainer approved the recommended option for the Blood version alone. Rust stays unchanged. ADR-PORT-APPROVED-DIFFERENCES records it. It is built with mara-5k4t86.
