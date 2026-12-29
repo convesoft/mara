@@ -143,6 +143,9 @@ const EMPTY = () => ({
   modules: [],
 });
 
+/** Bytes that are no UTF-8. Decoded, the first ones would all read as the same character. */
+const BROKEN = [[0xff], [0xfe], [0xe9], [0x80], [0xff, 0xfe], [0xc3], [0xed, 0xa0, 0x80]];
+
 const crlf = (text) => text.replace(/\r?\n/g, "\r\n");
 
 const IDS = ["REQ-A", "REQ-B", "REQ-LOGIN", "ADR-C", "GOAL-A", "A-1-B"];
@@ -451,9 +454,15 @@ function projects(random, count) {
     const paths = ["b", "a", "a/b", "a.b", "é", "B"].filter(() => random.chance(60));
     const out = new Writer();
     out.list(paths, (name) => {
-      const lines = random.some(4, () => `${random.of(["", " ", "x "])}// ${marker(random)}`);
+      const feed = random.of(["\n", "\r\n"]);
+      const broken = () => Buffer.from(random.chance(15) ? random.of(BROKEN) : []);
+      const lines = random.some(4, () => [
+        broken(),
+        Buffer.from(`${random.of(["", " ", "x "])}// ${marker(random)}${feed}`),
+        broken(),
+      ]);
       out.text(name).number(random.below(2));
-      out.text(lines.join(random.of(["\n", "\r\n"]))).texts(["//"]);
+      out.text(Buffer.concat(lines.flat())).texts(["//"]);
       if (random.chance(80)) out.number(0);
       else out.number(1).text("why");
     });
@@ -503,7 +512,12 @@ function edited(random, text) {
     if (!lines.length) lines.push("");
   }
   const all = lines.join("\n");
-  return random.of([all, all, crlf(all), all.trimEnd(), all.replaceAll("a", "é")]);
+  const bytes = Buffer.from(
+    random.of([all, all, crlf(all), all.trimEnd(), all.replaceAll("a", "é")]),
+  );
+  if (bytes.length && random.chance(8))
+    bytes[random.below(bytes.length)] = random.of([0xff, 0xfe, 0xc3]);
+  return bytes;
 }
 
 /**

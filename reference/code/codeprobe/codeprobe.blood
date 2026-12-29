@@ -308,8 +308,11 @@ priv fn project(mut out: std.bytes.Bytes, mut input: Input) {
     let old = input.text()
     try {
         for edit in engine.code.rename(layer, old, input.text())? {
+            out.push_str("renames")
             text(mut out, edit.path)
-            text(mut out, std.text.from_utf8_lossy(edit.contents))
+            out.push_str(" ")
+            // In hexadecimal digits, since a file can hold bytes that are no UTF-8.
+            for byte in edit.contents { out.push_hex(byte.to_u64(), 2, .Lower) }
             out.push_str("\n")
         }
     } catch { engine.code.RenameRefused { path } => out.push_str("refused $path\n") }

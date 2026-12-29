@@ -66,6 +66,13 @@ priv fn syntax_steps(text: str, syntax: Syntax) -> u64 {
     std.perf.steps() - start
 }
 
+/// The steps of the scan alone.
+priv fn scan_steps(text: str, syntax: Syntax) -> u64 {
+    let start = std.perf.steps()
+    let _ = ScannedFile.scan_syntax(text, ["#"], syntax, mut engine.WorkCounts {})
+    std.perf.steps() - start
+}
+
 /// A declaration, test and module at `at`.
 priv fn Syntax.define(mut syntax: Syntax, at: engine.Span) {
     let node = Named { name: "a", span: at }
@@ -225,16 +232,23 @@ test "code_files_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     assert std.text.join(slow, ", ") == ""
 }
 
-// Nested declarations that all contain a comment and the blank space after it do not each read that space.
+// Nested declarations that all contain a comment and the blank space after it do not each read that space. The
+// declarations and the text are those of `ends_nested_declarations_in_time_proportional_to_the_file` in Rust, which
+// allows ten times the time. Blood stops a case after 200 million steps, before ten times the 52 million of this
+// scan, so a scan that slow would end without a verdict. Twice the steps is stricter, and can fail here.
 // @mara verifies REQ-NEAR-LINEAR-SCALING
-test "nested declarations end in work proportional to the file" (_seed: u64, mut t: std.Tape) {
+test "nested declarations end in work proportional to the file" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
-    let depth: u64 = 200
-    let text = "${repeated("a", depth)}\n#${repeated(" \n", 4000)}\nx"
+    // The seed changes nothing.
+    if seed > 0 { return }
+    let depth: u64 = 2000
+    let text = "${"a".repeat(depth)}\n#${" \n".repeat(200_000)}\nx"
     let syntax = Syntax {}
     for at in 0..depth { syntax.declarations.push(SyntaxDeclaration { name: "a", span: over(at, text.len()), parent_start: .None }) }
-    let without = syntax_steps(text, syntax)
+    let without = scan_steps(text, syntax)
+    assert without > text.len()
     syntax.comments.push(over(depth + 1, depth + 2))
-    let with = syntax_steps(text, syntax)
-    assert with < without * 10
+    let with = scan_steps(text, syntax)
+    let slow = if with < without * 2 { "" } else { "with the comment: $with after $without" }
+    assert slow == ""
 }

@@ -400,8 +400,11 @@ fn project(out: &mut String, input: &mut Input) {
     match rename(&layer, &old, &new) {
         Ok(edits) => {
             for edit in edits {
+                out.push_str("renames");
                 text(out, &edit.path);
-                text(out, &String::from_utf8_lossy(&edit.contents));
+                out.push(' ');
+                // In hexadecimal digits, since a file can hold bytes that are no UTF-8.
+                (edit.contents.iter()).for_each(|byte| write!(out, "{byte:02x}").unwrap());
                 out.push('\n');
             }
         }

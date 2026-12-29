@@ -10,7 +10,9 @@ test "a rename changes only the bytes of the old ID in markers" {
     let layer = CodeLayer.new([code_file("src/a.rs", text)], [], [])
     let edits = rename(layer, "REQ-A", "REQ-SIGN-IN")?
     assert edits.len() == 1 && edits[0].path == "src/a.rs"
-    assert std.text.from_utf8_lossy(edits[0].contents) == "// @mara implements REQ-SIGN-IN\r\nlet s = \"REQ-A\"; // @mara implements REQ-A-B\nx(); // @mara implements REQ-SIGN-IN"
+    assert edits[0].contents == b"// @mara implements REQ-SIGN-IN\r\nlet s = \"REQ-A\"; // @mara implements REQ-A-B\nx(); // @mara implements REQ-SIGN-IN"
+    let latin = rename(CodeLayer.new([code_file("a", b"\xff\n\xfe // @mara a B-C\n\xe9")], [], []), "B-C", "D-E")?
+    assert latin[0].contents == b"\xff\n\xfe // @mara a D-E\n\xe9"
     assert rename(layer, "REQ-C", "REQ-D")?.is_empty()
     assert rename(layer, "REQ-A", "REQ-A")?.is_empty()
     assert refused(layer, "REQ-A", "not an id") == "src/a.rs"
@@ -30,7 +32,7 @@ test "a marker of two comments that overlap is renamed once" {
     let scanned = ScannedFile.scan_syntax(text, ["//"], Syntax { comments }, mut engine.WorkCounts {})
     assert scanned.markers.len() == 2
     let edits = rename(CodeLayer.new([CodeFile { path: "a", key: engine.Digest.of_bytes("k"), scanned, pinned: true }], [], []), "B-C", "D-E")?
-    assert std.text.from_utf8_lossy(edits[0].contents) == "/*\n// @mara a D-E\n*/"
+    assert edits[0].contents == b"/*\n// @mara a D-E\n*/"
 }
 
 // @mara verifies REQ-MINIMAL-REWRITE

@@ -12,7 +12,7 @@
 // part of the same records. SEED gives other random records and COUNT their number. It prints one JSON array
 // with a row {id, expected, actual} for each check and exits as `dev verify cli` does.
 //
-// Needs Blood, Clang, `wasm-ld`, Git and Cargo. Takes 60 s for 140 checks on about 47,000 records, by
+// Needs Blood, Clang, `wasm-ld`, Git and Cargo. Takes 60 s for 144 checks on about 47,000 records, by
 // default. Rows in `target/verify/code.json`.
 //
 // @mara verifies ADR-PORT-TOOLS
@@ -100,25 +100,49 @@ const FAULTS = [
     "fallbacks.sort_by({ a, b => a.line.cmp(b.line) })",
     "",
   ],
+  [
+    "a-rename-decodes-the-file",
+    "code_links",
+    "contents.push_bytes(bytes[copied..at])",
+    "contents.push_str(std.text.from_utf8_lossy(bytes[copied..at].to_vec()))",
+  ],
   ["a-layer-key-forgets-the-paths", "code_links", "key.bytes(file.path)", ""],
   ["one-word-of-a-message", "code_links", "does not lead from code;", "leads not from code;"],
 ];
 
-/** Each gives the same answers with more work, in the form of FAULTS. */
+/** The growth tests of the engine. */
+const GROWTH = "engine.code.code_files_growth_per_doubling";
+const NESTED = "engine.code.nested declarations end in work proportional to the file";
+/** What the assertion of growth says in both, and no other one there. */
+const GREW = /^assertion_failed: ".*: \d+ after \d+/;
+
+/** Each gives the same answers with more work, in the form of FAULTS, and then the test that must fail. */
 const SLOW = [
   [
     "ancestors-one-by-one",
     "outline",
     "if node.jump == 0 || holds(node.jump - 1) { node.parent } else { node.jump }",
     "node.parent",
+    GROWTH,
   ],
   [
     "a-line-is-read-for-each-marker",
     "code",
     "if mara < from { mara = std.bytes.find(contents, from, count, MARA) }",
     "mara = std.bytes.find(contents, starts[line - 1], count, MARA)\n            if mara < from { mara = std.bytes.find(contents, from, count, MARA) }\n            for i in starts[line - 1]..from { if contents[i] == 0 { break } }",
+    GROWTH,
+  ],
+  [
+    // One step for many bytes, so that the test ends within the steps that Blood gives it.
+    "blank-space-is-walked-for-each-declaration",
+    "outline",
+    "    if inside == 0 || comments[inside - 1].after < range.end {",
+    "    if inside > 0 {\n        let at = comments[inside - 1].start\n        while at < comments[inside - 1].after { at += 150 }\n    }\n    if inside == 0 || comments[inside - 1].after < range.end {",
+    NESTED,
   ],
 ];
+/** The control: an engine that stops in both tests has not grown. */
+const STOPS = ["outline", "    let at = item\n", "    let at = item + 1_000_000\n"];
 
 /** A record as the programs read it: a kind, a length in four bytes, and the contents. */
 function encoded(records) {
@@ -302,6 +326,7 @@ const REACHED = {
   "a link to two items": /^link .*\[\d+, \d+/m,
   "a target that is not allowed": /disallowed-target/,
   "a refused rename": /^refused /m,
+  "a renamed file that is no UTF-8": /^renames .*\] (?:..)*?f[ef]/m,
 };
 
 /** Compares both builds with Rust on all records, and says what the records reached. */
@@ -384,16 +409,32 @@ async function plant(copy, all, planters, oracle) {
 
 /** Work that grows faster than the file, which no answer shows, must fail the growth test. */
 async function checkScaling(copy) {
-  const measure = async () => {
-    const { status, choices } = await copy.test(["engine/code_growth_tests.blood"]);
-    return { status, ran: choices.length };
+  const measure = async (name, edit) => {
+    // Each with a cache of its own, as the planters.
+    const own = new Copy(path.join(copy.scratch, `scaling-${name}`), "first");
+    if (edit) own.edit(`blood/engine/${edit[0]}.blood`, edit[1], edit[2]);
+    const { status, choices } = await own.test(["engine/code_growth_tests.blood"]);
+    const failed = choices.filter(({ observation }) => observation?.stop !== "Complete");
+    const grew = failed.filter(({ observation }) => GREW.test(observation?.detail));
+    return {
+      status,
+      ran: choices.length,
+      failed: failed.length,
+      grew: grew.map((each) => each.name),
+    };
   };
-  copy.row("scaling/code", { status: 0, ran: 2 }, await measure());
-  for (const [name, file, from, to] of SLOW) {
-    const restore = copy.edit(`blood/engine/${file}.blood`, from, to);
-    copy.row(`scaling/${name}`, { status: 1, ran: 2 }, await measure());
-    restore();
-  }
+  const cases = [
+    ["code", undefined, { status: 0, ran: 2, failed: 0, grew: [] }],
+    ["control-stops", STOPS, { status: 1, ran: 2, failed: 2, grew: [] }],
+    ...SLOW.map(([name, file, from, to, test]) => [
+      name,
+      [file, from, to],
+      { status: 1, ran: 2, failed: 1, grew: [test] },
+    ]),
+  ];
+  await sideBySide(cases, PLANTERS, async ([name, edit, expected]) =>
+    copy.row(`scaling/${name}`, expected, await measure(name, edit)),
+  );
 }
 
 /** A malformed argument is an error of the caller, not a comparison of some other records. */
