@@ -29,6 +29,46 @@ export function run(file, args, options, input) {
   });
 }
 
+/**
+ * The `count` answers in the output of `program`, as Latin-1 text, each of which ends with `end`. An output
+ * that was cut, or holds another number of answers, says nothing about the records, so it is an error and
+ * never a difference.
+ */
+export function answersOf(program, bytes, end, count) {
+  const answers = bytes.toString("latin1").split(end);
+  if (answers.pop() !== "") throw new Error(`${program} ends within an answer`);
+  if (answers.length !== count)
+    throw new Error(`${program} gives ${answers.length} answers to ${count} records`);
+  return answers;
+}
+
+/** The control of `answersOf`: only the output `whole`, with its `count` answers, is taken. */
+export function checkFraming(copy, whole, end, count) {
+  const more = (text) => Buffer.concat([whole, Buffer.from(text, "latin1")]);
+  const first = whole.indexOf(end, 0, "latin1") + 1;
+  const outputs = {
+    whole,
+    "one more": more(`x${end}`),
+    "a started one more": more("x"),
+    "the last without its end": whole.subarray(0, -1),
+    "one fewer": whole.subarray(first),
+    "only the first": whole.subarray(0, first),
+    none: Buffer.alloc(0),
+  };
+  const taken = Object.entries(outputs).filter(([, bytes]) => {
+    try {
+      return answersOf("the control", bytes, end, count).length === count;
+    } catch {
+      return false;
+    }
+  });
+  copy.row(
+    "control/framing",
+    ["whole"],
+    taken.map(([name]) => name),
+  );
+}
+
 /** The operation that stays in Rust (ADR-PORT-CONVERSION). */
 export const RUST_ONLY = "project convert";
 

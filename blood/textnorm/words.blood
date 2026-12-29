@@ -1,0 +1,89 @@
+/// Words, names and trimming with the character classes of Rust.
+namespace textnorm
+
+/// The bytes `start..end` of a text.
+@derive(Copy, Eq)
+pub struct Span {
+    pub start: u64
+    pub end: u64
+}
+
+/// The first maximal run of letters and digits at or after byte `from`, a character boundary
+/// (`document::word_spans`). Continue from its `end`. The span is of `s` as written, not of its
+/// lowercase form, which can have another length.
+pub fn next_word(s: str, from: u64) -> Option<Span> {
+    let start = s.len()
+    let i = from
+    while i < s.len() {
+        let d = s.decode_char(i)
+        if std.text.is_alphanumeric(d.c) {
+            if start == s.len() { start = i }
+        } else if start < s.len() { return .Some(Span { start, end: i }) }
+        i += d.len
+    }
+    if start < s.len() { .Some(Span { start, end: s.len() }) } else { .None }
+}
+
+/// The search words of `s`, in order: each maximal run of letters and digits, lowercased by itself
+/// but not composed (`document::words`).
+pub fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while next_word(s, at) is .Some(word) {
+        out.push(lower(s[word.start..word.end]))
+        at = word.end
+    }
+    out
+}
+
+/// Where `s` starts after its Unicode white space, as Rust's `str::trim_start`: its length when it
+/// is blank. `trim` of Blood's std removes only five ASCII characters.
+pub fn trim_start(s: str) -> u64 {
+    let start: u64 = 0
+    while start < s.len() {
+        let d = s.decode_char(start)
+        if !std.text.is_whitespace(d.c) { break }
+        start += d.len
+    }
+    start
+}
+
+/// Where `s` ends before its Unicode white space, as Rust's `str::trim_end`: 0 when it is blank.
+pub fn trim_end(s: str) -> u64 {
+    let end = s.len()
+    while end > 0 {
+        let at = end - 1
+        while !s.is_char_boundary(at) { at -= 1 }
+        if !std.text.is_whitespace(s.decode_char(at).c) { break }
+        end = at
+    }
+    end
+}
+
+/// What is left of `s` without Unicode white space at both ends, as Rust's `str::trim`.
+pub fn trimmed(s: str) -> Span {
+    let start = trim_start(s)
+    if start == s.len() { Span { start, end: start } } else { Span { start, end: trim_end(s) } }
+}
+
+/// The schema name that a label matches (`document::label_name`): ASCII lowercase, with `_` for a
+/// space.
+pub fn label_name(s: str) -> str {
+    let out = std.text.Builder.with_capacity(s.len())
+    for c: u32 in s.chars() {
+        let named = if c == ' ' { '_' } else if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        let _ = out.push_scalar(named)
+    }
+    out.finish()
+}
+
+/// Whether `s` is a MID: a canonical uppercase ULID (`document::is_mid`).
+pub fn is_mid(s: str) -> bool {
+    if s.len() != 26 || s.byte(0) > '7' { return false }
+    for i in 0u64..26 {
+        let b = s.byte(i)
+        let letter = b >= 'A' && b <= 'Z' && b != 'I' && b != 'L' && b != 'O' && b != 'U'
+        let valid = letter || (b >= '0' && b <= '9')
+        if !valid { break false }
+    } else { true }
+}

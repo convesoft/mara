@@ -1,0 +1,164 @@
+namespace textnorm
+
+// @mara verifies ADR-PORT-TEXT
+test "a final sigma depends on its word" {
+    for (given, want) in [
+        ("ΟΣ ος", "ος ος")
+        ("ΌΣΟΣ ΣΑΣ Σ ΣΣ", "όσος σας σ σς")
+        ("ΑΣ.Β ΑΣ. ΑΣ-Β", "ασ.β ας. ας-β")
+        ("Α\u{ad}Σ\u{ad}", "α\u{ad}ς\u{ad}")
+        ("Α\u{ad}Σ\u{ad}Α", "α\u{ad}σ\u{ad}α")
+        ("1Σ", "1σ")
+    ] { assert lower(given) == want }
+}
+
+// @mara verifies ADR-PORT-TEXT
+test "one capital can become two scalars" {
+    assert lower("İ") == "i\u{307}" && !is_lower("İ")
+    assert fold("İ") == "i\u{307}"
+    assert lower("ǅ Ä ẞ") == "ǆ ä ß"
+    assert is_lower("façade 42 ß ς") && !is_lower("Σ") && !is_lower("aB")
+}
+
+// @mara verifies ADR-PORT-TEXT
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+test "search words are lowercased one by one and not composed" {
+    // The cases of `normalizes_words_alike_for_documents_and_queries` in Rust.
+    assert words("Hello, WORLD-wide 42x ÄBC _x_ façade")
+        == ["hello", "world", "wide", "42x", "äbc", "x", "façade"]
+    // The whole text has no final sigma before the full stop, but its first word has.
+    assert lower("ΑΣ.Β") == "ασ.β" && words("ΑΣ.Β") == ["ας", "β"]
+    // A combining accent is no letter, so it splits a word that is not composed.
+    assert words("E\u{301}COLE") == ["e", "cole"] && words("ÉCOLE") == ["école"]
+    assert words(" -_ ").is_empty() && words("").is_empty()
+}
+
+// @mara verifies ADR-PORT-TEXT
+// @mara verifies REQ-SEARCH-ITEMS-AND-NARRATIVE
+test "a word keeps its bytes in the original text" {
+    // `İ` has two bytes and three in lowercase, and `Ⱥ` two and three.
+    let text = "—İX, ȺB\u{3000}ΑΣ e\u{301}!"
+    let at: u64 = 0
+    let found: Vec<str> = []
+    while next_word(text, at) is .Some(word) {
+        found.push("${word.start}..${word.end} ${text[word.start..word.end]}")
+        at = word.end
+    }
+    assert found == ["3..6 İX", "8..11 ȺB", "14..18 ΑΣ", "19..20 e"]
+    assert lower("İX").len() == 4 && lower("ȺB").len() == 4
+}
+
+// @mara verifies ADR-PORT-TEXT
+test "facts are composed after lowercase" {
+    assert fold("E\u{301}COLE") == "\u{e9}cole" && fold("École") == "\u{e9}cole"
+    assert fold("ΑΣ.Β") == "ασ.β"
+    // Folding of labels is another comparison.
+    assert fold("STRASSE") != fold("straße") && fold("ς") != fold("σ")
+}
+
+// @mara verifies ADR-PORT-TEXT
+test "composition stops at a blocking mark, an exclusion and a missing starter" {
+    for (given, want) in [
+        ("e\u{316}\u{301}", "\u{e9}\u{316}")
+        ("a\u{301}\u{301}", "\u{e1}\u{301}")
+        ("e\u{301}\u{316}", "\u{e9}\u{316}")
+        ("\u{300}\u{301}a\u{301}", "\u{300}\u{301}\u{e1}")
+        ("\u{958}", "\u{915}\u{93c}")
+        ("\u{212b}", "\u{c5}")
+        ("\u{1100}\u{1161}\u{11a8}", "\u{ac01}")
+        ("\u{ac00}\u{11a7}", "\u{ac00}\u{11a7}")
+        ("\u{1100}\u{300}\u{1161}", "\u{1100}\u{300}\u{1161}")
+        ("\u{41}\u{30a}\u{301}", "\u{1fa}")
+        ("", "")
+    ] { assert nfc(given) == want }
+}
+
+priv fn text_of(field: str) -> str fails { std.Malformed, std.Overflow } {
+    let text = ""
+    for scalar in field.split(" ") {
+        text.push_scalar(std.num.parse_u64_radix(scalar, 16)?.to_u32())
+    }
+    text
+}
+
+// @mara verifies ADR-PORT-TEXT
+test "NFC conforms to the records of Unicode" {
+    let count: u64 = 0
+    for line in RECORDS.lines() {
+        let fields = line.split(";")
+        let want = text_of(fields[fields.len() - 1])?
+        for field in fields { assert nfc(text_of(field)?) == want }
+        count += 1
+    }
+    assert count == RECORD_COUNT
+}
+
+// @mara verifies ADR-PORT-TEXT
+test "every Hangul syllable composes from its letters" {
+    for syllable in 0xac00u32..0xd7a4 {
+        let index = syllable - 0xac00
+        let text = std.text.from_scalar(0x1100 + index / 588)
+        text.push_scalar(0x1161 + index % 588 / 28)
+        if index % 28 != 0 { text.push_scalar(0x11a7 + index % 28) }
+        let whole = std.text.from_scalar(syllable)
+        assert nfc(text) == whole && nfc(whole) == whole
+    }
+}
+
+// @mara verifies ADR-PORT-TEXT
+// @mara verifies REQ-SOURCE-IS-PUBLISHED-FORM
+test "link and footnote labels match under full folding" {
+    for (a, b) in [
+        ("straße", "STRASSE")
+        ("SS", "ß")
+        ("ẞ", "ss")
+        ("a \u{1df95}", "A SS")
+        ("\u{1df95}", "ß")
+        ("σ", "ς")
+        ("ﬃ", "FFI")
+        ("ᾼ", "αι")
+        ("İ", "i\u{307}")
+    ] { assert label_key(a) == label_key(b) }
+    // Labels are not composed, so these two name different definitions.
+    assert label_key("é") != label_key("e\u{301}")
+    assert label_key("a b") != label_key("ab")
+}
+
+// @mara verifies ADR-PORT-TEXT
+test "trimming knows Unicode white space and keeps byte offsets" {
+    let t = trimmed("\u{a0}\u{b} x\u{3000}")
+    assert t.start == 4 && t.end == 5
+    let blank = trimmed(" \u{2003}")
+    assert blank.start == blank.end
+    assert trim_start(" \u{2003}") == 4 && trim_end(" \u{2003}") == 0
+    assert trim_start(" x\u{2003}") == 1 && trim_end(" x\u{2003}") == 2
+    // U+200B is no white space, and U+0085 is.
+    let kept = trimmed("\u{85}\u{200b}\u{85}")
+    assert kept.start == 2 && kept.end == 5
+    // The nearest function of std keeps both.
+    assert "\u{a0}x".trim() != "x" && "\u{b}x".trim() != "x"
+}
+
+// @mara verifies ADR-PORT-TEXT
+// @mara verifies ADR-MARKDOWN-NATIVE-ITEMS
+test "a metadata label names a field in ASCII only" {
+    assert label_name("Derives From İ") == "derives_from_İ"
+    assert label_name("a\u{a0}B\tC") == "a\u{a0}b\tc"
+}
+
+// @mara verifies ADR-MARKDOWN-NATIVE-ITEMS
+test "a MID is a canonical uppercase ULID" {
+    assert is_mid("01MAVE7890ZSQFAGAFHH5EFQDG") && is_mid("7ZZZZZZZZZZZZZZZZZZZZZZZZZ")
+    for text in [
+        ""
+        "01MAVE7890ZSQFAGAFHH5EFQD"
+        "01MAVE7890ZSQFAGAFHH5EFQDGG"
+        "81MAVE7890ZSQFAGAFHH5EFQDG"
+        "01MAVE7890ZSQFAGAFHH5EFQDI"
+        "01MAVE7890ZSQFAGAFHH5EFQDL"
+        "01MAVE7890ZSQFAGAFHH5EFQDO"
+        "01MAVE7890ZSQFAGAFHH5EFQDU"
+        "01mave7890zsqfagafhh5efqdg"
+        "01MAVE7890ZSQFAGAFHH5EFQé"
+    ] { assert !is_mid(text) }
+}

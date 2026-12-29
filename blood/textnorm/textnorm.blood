@@ -1,0 +1,230 @@
+/// Lowercase, NFC and full case folding, equal to `str::to_lowercase` of Rust 1.100, `nfc` of
+/// unicode-normalization 0.1.26 and unicase 2.10.0. Simple case maps and character classes are
+/// those of Blood's std, which has the same version of Unicode.
+///
+/// Texts grow in a `std.text.Builder`. With `std.text.with_capacity`, Blood would keep no verdict
+/// of a test that reaches them.
+///
+/// Mara compares text in three ways (ADR-PORT-TEXT). Do not use one for another:
+/// - a search word: `words`, each word lowercased by itself and not composed;
+/// - a `folded` fact: `fold`, the whole text lowercased and then composed;
+/// - a Markdown link or footnote label: `label_key`, fully case folded and not composed.
+namespace textnorm
+
+priv fn is_ascii(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) >= 0x80 { break false } } else { true }
+}
+
+/// Whether `c` lies in a sorted table of inclusive pairs.
+priv fn within(table: [u32], c: u32) -> bool {
+    let (lo, hi) = (0u64, table.len() / 2)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if table[mid * 2 + 1] < c { lo = mid + 1 } else { hi = mid }
+    }
+    lo * 2 < table.len() && table[lo * 2] <= c
+}
+
+/// The row of `width` columns whose first column is `key`, as an index into `table`.
+priv fn row_of(table: [u32], width: u64, key: u32) -> Option<u64> {
+    let (lo, hi) = (0u64, table.len() / width)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if table[mid * width] < key { lo = mid + 1 } else { hi = mid }
+    }
+    if lo * width < table.len() && table[lo * width] == key { .Some(lo * width) } else { .None }
+}
+
+/// Whether the first scalar from `at` that is not case-ignorable is cased.
+priv fn cased_from(s: str, at: u64) -> bool {
+    let i = at
+    while i < s.len() {
+        let d = s.decode_char(i)
+        if !within(CASE_IGNORABLE, d.c) { return within(CASED, d.c) }
+        i += d.len
+    }
+    false
+}
+
+/// `s` in full lowercase, as Rust's `str::to_lowercase`: `İ` becomes two scalars, and `Σ` becomes
+/// `ς` at the end of a word. A run of case-ignorable scalars is read at most twice, so the work is
+/// linear.
+pub fn lower(s: str) -> str {
+    if is_ascii(s) { return s.lower() }
+    let out = std.text.Builder.with_capacity(s.len())
+    // Whether the last scalar that is not case-ignorable is cased.
+    let after_cased = false
+    let i: u64 = 0
+    while i < s.len() {
+        let d = s.decode_char(i)
+        i += d.len
+        if d.c == 0x3a3 {
+            let _ = out.push_scalar(if after_cased && !cased_from(s, i) { 0x3c2 } else { 0x3c3 })
+        } else if d.c == 0x130 {
+            out.push_str("i\u{307}")
+        } else { let _ = out.push_scalar(std.text.lower_char(d.c)) }
+        if !within(CASE_IGNORABLE, d.c) { after_cased = within(CASED, d.c) }
+    }
+    out.finish()
+}
+
+/// Whether `lower(s)` is `s`: the caller can then keep a view of its source.
+pub fn is_lower(s: str) -> bool {
+    for c: u32 in s.chars() {
+        if c == 0x130 || std.text.lower_char(std.text.Char(c)) != c { break false }
+    } else { true }
+}
+
+/// The canonical combining class of `c`.
+priv fn class_of(c: u32) -> u32 {
+    if c < 0x300 { return 0 }
+    let (lo, hi) = (0u64, CLASSES.len() / 3)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if CLASSES[mid * 3 + 1] < c { lo = mid + 1 } else { hi = mid }
+    }
+    if lo * 3 < CLASSES.len() && CLASSES[lo * 3] <= c { CLASSES[lo * 3 + 2] } else { 0 }
+}
+
+/// Appends the full canonical decomposition of `c`. A Hangul syllable stays whole: only one without
+/// a final consonant can still compose, and `compose` handles that.
+priv fn push_decomposed(mut out: Vec<u32>, c: u32) {
+    // Only the first scalar of a step decomposes further, and at most three steps deep. The
+    // generator of the tables refuses data that does otherwise.
+    let seconds: [u32; 3] = [0; 3]
+    let steps: u64 = 0
+    let first = c
+    while first >= 0xc0 && row_of(DECOMPOSITIONS, 3, first) is .Some(row) {
+        first = DECOMPOSITIONS[row + 1]
+        seconds[steps] = DECOMPOSITIONS[row + 2]
+        steps += 1
+    }
+    out.push(first)
+    while steps > 0 {
+        steps -= 1
+        if seconds[steps] != 0 { out.push(seconds[steps]) }
+    }
+}
+
+/// The primary composite of `a` and `b`, or 0.
+priv fn compose(a: u32, b: u32) -> u32 {
+    if b >= 0x1161 && b < 0x1176 && a >= 0x1100 && a < 0x1113 {
+        return 0xac00 + ((a - 0x1100) * 21 + b - 0x1161) * 28
+    }
+    if b > 0x11a7 && b < 0x11c3 && a >= 0xac00 && a < 0xd7a4 && (a - 0xac00) % 28 == 0 {
+        return a + b - 0x11a7
+    }
+    if b < 0x300 { return 0 }
+    let (lo, hi) = (0u64, COMPOSITIONS.len() / 3)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let (x, y) = (COMPOSITIONS[mid * 3], COMPOSITIONS[mid * 3 + 1])
+        if x < a || (x == a && y < b) { lo = mid + 1 } else { hi = mid }
+    }
+    let at = lo * 3
+    let found = at < COMPOSITIONS.len() && COMPOSITIONS[at] == a && COMPOSITIONS[at + 1] == b
+    if found { COMPOSITIONS[at + 2] } else { 0 }
+}
+
+/// Sorts `run` by class and keeps the order within a class. A counting sort, because a run has no
+/// length limit.
+priv fn order(mut run: [u32], mut classes: [u32]) {
+    let starts: [u64; 256] = [0; 256]
+    for class in classes { starts[class.to_u64()] += 1 }
+    let n: u64 = 0
+    for start in mut starts {
+        let count = start
+        start = n
+        n += count
+    }
+    let (scalars, sorted) = (Vec.filled<u32>(n, 0), Vec.filled<u32>(n, 0))
+    for i in 0..n {
+        let class = classes[i].to_u64()
+        scalars[starts[class]] = run[i]
+        sorted[starts[class]] = classes[i]
+        starts[class] += 1
+    }
+    for i in 0..n {
+        run[i] = scalars[i]
+        classes[i] = sorted[i]
+    }
+}
+
+/// `s` in Normalization Form C.
+pub fn nfc(s: str) -> str {
+    // Every scalar below U+0300 is a starter that composes with nothing before it. U+0300 starts
+    // with byte 0xcc.
+    let plain = for i in 0..s.len() { if s.byte(i) >= 0xcc { break false } } else { true }
+    if plain { return s.clone() }
+    let scalars: Vec<u32> = Vec.with_capacity(s.len())
+    for c: u32 in s.chars() { push_decomposed(mut scalars, c) }
+    let n = scalars.len()
+    let classes: Vec<u32> = Vec.with_capacity(n)
+    let run: u64 = 0
+    let unordered = false
+    for i in 0..n {
+        let class = class_of(scalars[i])
+        if class == 0 {
+            if unordered {
+                order(mut scalars.items.slice_mut(run, i), mut classes.items.slice_mut(run, i))
+            }
+            run = i + 1
+            unordered = false
+        } else if i > run && class < classes[i - 1] { unordered = true }
+        classes.push(class)
+    }
+    if unordered {
+        order(mut scalars.items.slice_mut(run, n), mut classes.items.slice_mut(run, n))
+    }
+    let out = std.text.Builder.with_capacity(s.len())
+    // The last starter waits in `starter`, and the marks that did not compose with it in
+    // `scalars[from..to]`.
+    let starter: Option<u32> = .None
+    let (from, to) = (0u64, 0u64)
+    let last: u32 = 0
+    for i in 0..n {
+        let (c, class) = (scalars[i], classes[i])
+        if starter is .Some(base) {
+            if from == to || last < class {
+                let whole = compose(base, c)
+                if whole != 0 {
+                    starter = .Some(whole)
+                    continue
+                }
+            }
+        }
+        if class == 0 {
+            if starter is .Some(base) { let _ = out.push_scalar(base) }
+            for k in from..to { let _ = out.push_scalar(scalars[k]) }
+            starter = .Some(c)
+            from = i
+            to = i
+        } else {
+            scalars[to] = c
+            to += 1
+            last = class
+        }
+    }
+    if starter is .Some(base) { let _ = out.push_scalar(base) }
+    for k in from..to { let _ = out.push_scalar(scalars[k]) }
+    out.finish()
+}
+
+/// The value of a `folded` fact (`facts::fold`): lowercase, then NFC.
+pub fn fold(s: str) -> str { nfc(lower(s)) }
+
+/// The key by which link and footnote labels match, as `UniCase::to_folded_case`: full case
+/// folding, not composed. Two labels are equal as `UniCase` exactly when their keys are equal. The
+/// Markdown reader gives the label with its white space already collapsed.
+pub fn label_key(s: str) -> str {
+    if is_ascii(s) { return s.lower() }
+    let out = std.text.Builder.with_capacity(s.len())
+    for c: u32 in s.chars() {
+        if c >= 0xdf && row_of(FULL_FOLDS, 4, c) is .Some(row) {
+            for k in 1u64..4 {
+                if FULL_FOLDS[row + k] != 0 { let _ = out.push_scalar(FULL_FOLDS[row + k]) }
+            }
+        } else { let _ = out.push_scalar(std.text.fold_char(std.text.Char(c))) }
+    }
+    out.finish()
+}
