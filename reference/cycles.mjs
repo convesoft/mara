@@ -10,7 +10,7 @@
 // other random graphs and COUNT their number. It prints one JSON array with a row {id, expected, actual} for
 // each check and exits as `dev verify cli` does.
 //
-// Needs Blood, Clang, `wasm-ld` and Cargo. Takes 40 s for 52 checks on 8,569 records, by default.
+// Needs Blood, Clang, `wasm-ld` and Cargo. Takes 30 s for 52 checks on 8,569 records, by default.
 // Rows in `target/verify/cycles.json`.
 //
 // @mara verifies ADR-PORT-GRAPH
