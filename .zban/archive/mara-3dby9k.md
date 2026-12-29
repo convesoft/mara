@@ -1,6 +1,6 @@
 ---
 title: Read Markdown with the same items, links and byte ranges
-status: in-progress
+status: done
 type: task
 tags:
   - blood
@@ -9,6 +9,7 @@ blocked_by:
   - mara-bgtvwt
   - mara-b0dx9q
 created_at: 2026-12-28T16:33:02Z
+closed_at: 2026-12-29T11:13:48Z
 ---
 
 Implement the pure Markdown reader for prose, headings, tables, links and references, HTML and footnotes. Keep source byte spans and diagnostics. Match pulldown-cmark behavior in Blood without invoking a Rust Mara library.
@@ -45,3 +46,7 @@ Not run: `dev test`. No Rust or npm source changed.
 `dev verify markdown` passes 48 of 48 checks in 60 s on 214,882 documents, 200,000 of them generated, native and as WebAssembly.
 
 Ruled out: stopping the fence search at a lone CR. It would be linear too, but gives other answers than pulldown-cmark.
+
+## Summary of Changes
+
+`blood/cmark` reads Markdown as pulldown-cmark does and `blood/engine/document` keeps of it what `document.rs` keeps. `dev verify markdown` passes 48 of 48 checks, with a cache for each copy that builds, and stops at an answer that was cut or holds another number of digests.
