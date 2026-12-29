@@ -19,7 +19,7 @@ Check in disposable projects. Run pure tests twice with a warm cache. Verify byt
 
 Use ADR-PORT-ENGINE. A package capability list alone did not prevent explicit host providers in the trial. A negative fixture must substantiate the boundary.
 
-**Proof** In a disposable copy of eb91f398 with this change, all 31 Blood tests ran cold, and the next run took the 28 pure ones from the cache and ran the three scaling tests again. `dev blood check`, `dev verify engine` (now 82 of 82, after review added the refusals of target-dependent calls) and `dev verify blood` (99 of 99) passed. The three parts of `dev checks` passed: `dev test` with 1,110 nextest and 220 Vitest cases, `dev check` and `dev assumptions`. Snapshot construction stayed within 2.3 times the steps for each doubling from 64 to 1,024 and from 320 to 5,120 files.
+**Proof** In a disposable copy of eb91f398 with this change, all 31 Blood tests ran cold, and the next run took the 28 pure ones from the cache and ran the three scaling tests again. `dev blood check`, `dev verify engine` (now 85 of 85, after review added the refusals of target-dependent calls) and `dev verify blood` (99 of 99) passed. The three parts of `dev checks` passed: `dev test` with 1,110 nextest and 220 Vitest cases, `dev check` and `dev assumptions`. Snapshot construction stayed within 2.3 times the steps for each doubling from 64 to 1,024 and from 320 to 5,120 files.
 
 **Controls** `dev verify engine` finds each planted effect, a host import, a leaked name, a scan of earlier writes and the change of sort at 256 files. A clock call added to the engine itself made it exit 1 and name the path to the clock. A compiler that nobody reviewed made it exit 2.
 

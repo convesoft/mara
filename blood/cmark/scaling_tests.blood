@@ -1,0 +1,29 @@
+/// How the work of `each` grows where `engine.document` cannot show it, because that reads a lone CR as LF.
+/// In steps of Blood's own machine, as in ../engine/document/scaling_tests.blood.
+namespace cmark
+
+priv fn reading(text: str) -> u64 {
+    let events: u64 = 0
+    let start = std.perf.steps()
+    let _ = each(text) { move _ => events += 1 }
+    let steps = std.perf.steps() - start
+    assert events > 0 && steps >= text.len()
+    steps
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "cmark_each_lone_cr_fences_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    // With a tape, Blood runs it on its machine, which counts steps.
+    let _ = t.pick(1)
+    if seed > 0 { return }
+    // A backtick after three makes none of these lines a fence.
+    let line = "```x`a\r"
+    let size: u64 = 32
+    let before = reading(line.repeat(size))
+    for _ in 0..4 {
+        size *= 2
+        let steps = reading(line.repeat(size))
+        assert steps * 10 <= before * 23
+        before = steps
+    }
+}

@@ -2,7 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { cases } from "../cases.mjs";
+import { cases, SELF_COMMIT } from "../cases.mjs";
 import { checkout, git } from "../support.mjs";
 
 const MID = "01M7D8DZ2663WP3A037SR2HJH2";
@@ -32,25 +32,34 @@ export function committed() {
   return files.map((file) => fs.readFileSync(path.join(checkout, file)));
 }
 
-/** Every document of the cases that compare whole executables. */
+/** Every Markdown file of the release's own commit, from which the `self` cases take their project. */
+export function released() {
+  const tree = git("ls-tree", "-r", "-z", "--name-only", SELF_COMMIT);
+  const files = tree.toString().split("\0").filter(isDocument);
+  return files.map((file) => git("show", `${SELF_COMMIT}:${file}`));
+}
+
+/** Every document of the cases that compare whole executables, with the bytes that they give. */
 export function references() {
   const texts = new Set();
   const visit = (value, name) => {
     if (typeof value === "string" || value instanceof Uint8Array) {
       if (isDocument(name)) texts.add(Buffer.from(value).toString("latin1"));
-    } else if (value && typeof value === "object")
+    } else if (isDocument(name) && value?.bytes !== undefined) visit(value.bytes, name);
+    else if (value && typeof value === "object")
       for (const [key, each] of Object.entries(value)) visit(each, key);
   };
   cases.forEach((each) => visit(each, ""));
   return [...texts].map((text) => Buffer.from(text, "latin1"));
 }
 
-/** Each text with every line ending. */
+/** Each text as it is, which can mix line endings, and with every line ending. */
 export function endings(texts) {
   return texts.flatMap((text) => {
-    const lines = text.toString("latin1").replaceAll("\r\n", "\n");
+    const given = text.toString("latin1");
+    const lines = given.replaceAll("\r\n", "\n");
     const all = ["\n", "\r\n", "\r"].map((ending) => lines.replaceAll("\n", ending));
-    return [...new Set(all)].map((each) => Buffer.from(each, "latin1"));
+    return [...new Set([given, ...all])].map((each) => Buffer.from(each, "latin1"));
   });
 }
 
@@ -160,6 +169,8 @@ export function hostile() {
     `|${many("a|", 1000)}\n|${many("-|", 1000)}\n${many("|\n", 1000)}`,
     many("|a|b|\n|-|-|\n|c|\n\n", 5_000),
     Array.from({ length: 2_000 }, (_, index) => `[^${index}]: `).join("") + "x",
+    `${Array.from({ length: 2_000 }, (_, index) => `[^${index}]: - `).join("")}x${many("\n", 8_000)}`,
+    many("```x`a\r", 10_000),
     many(`<a id="${MID}"></a>`, 5_000),
     many(`${item}\n---\n\n`, 1_000),
     `<script>\n${many("</pre\n", 20_000)}`,

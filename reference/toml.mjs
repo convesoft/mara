@@ -19,7 +19,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { Copy, run, verify } from "./blood-copy.mjs";
+import { Copy, answersOf, checkFraming, run, verify } from "./blood-copy.mjs";
 import { checkout } from "./support.mjs";
 import { groups } from "./toml/records.mjs";
 
@@ -112,11 +112,8 @@ function encoded(records) {
   );
 }
 
-/** One answer for each of `count` records, as Latin-1 text. None when there are more, fewer or other bytes. */
-function answersOf(bytes, count) {
-  const answers = bytes.toString("latin1").split("\xff");
-  return answers.pop() === "" && answers.length === count ? answers : [];
-}
+/** What ends each answer, a byte that no text holds. */
+const END = "\xff";
 
 async function ask(program, input) {
   const options = { encoding: "buffer", maxBuffer: 2 ** 30 };
@@ -226,7 +223,7 @@ async function compare(copy, all, oracle, native, module) {
   const rows = new Map();
   for (const { name, records } of all)
     for (const build of ["native", "wasm"])
-      rows.set(`answers/${name}-${build}`, { records: records.length, different: 0, given: 0 });
+      rows.set(`answers/${name}-${build}`, { records: records.length, different: 0 });
   // Files with no problem and with several, without which the values or the order would go unchecked.
   const reached = { configurations: [0, 0], schemas: [0, 0] };
   const flat = all.flatMap(({ name, records }) => records.map((record) => ({ ...record, name })));
@@ -235,14 +232,12 @@ async function compare(copy, all, oracle, native, module) {
     const input = encoded(records);
     const [rust, blood] = await Promise.all([ask(oracle, input), ask(native, input)]);
     const wasm = await askInThread(module, input, rust.length + 65536);
-    const wanted = answersOf(rust, records.length);
-    if (!wanted.length) throw new Error("Rust does not answer each record once");
+    const wanted = answersOf("Rust", rust, END, records.length);
     for (const [build, answer] of Object.entries({ native: blood, wasm })) {
-      const given = answersOf(answer, records.length);
+      const given = answersOf(build, answer, END, records.length);
       records.forEach((record, index) => {
         const id = `answers/${record.name}-${build}`;
         const row = rows.get(id);
-        if (given[index] !== undefined) row.given += 1;
         if (wanted[index] === given[index]) return;
         row.different += 1;
         if (row.different <= 2) explain(id, record, wanted[index], given[index]);
@@ -256,8 +251,8 @@ async function compare(copy, all, oracle, native, module) {
       if (found.length > 3) reached[name][1] += 1;
     });
   });
-  for (const [id, { records, different, given }] of rows)
-    copy.row(id, { records, different: 0 }, { records: given, different });
+  for (const [id, { records, different }] of rows)
+    copy.row(id, { records, different: 0 }, { records, different });
   for (const [name, [valid, several]] of Object.entries(reached)) {
     console.error(`${name}: ${valid} without a problem, ${several} with more than three`);
     copy.row(
@@ -275,30 +270,18 @@ async function plant(copy, all, planters, oracle) {
     return records.filter(({ bytes }, index) => bytes.length <= SMALL || index % step === 0);
   });
   const input = encoded(sample);
-  const wanted = answersOf(await ask(oracle, input), sample.length);
-  if (!wanted.length) throw new Error("Rust does not answer each record once");
-  // The control: an answer or a byte too many, and an answer too few, are no answers.
-  const whole = Buffer.from(`${wanted.join("\xff")}\xff`, "latin1");
-  const extra = (text) => Buffer.concat([whole, Buffer.from(text, "latin1")]);
-  const framed = [
-    whole,
-    extra("x\xff"),
-    extra("x"),
-    whole.subarray(0, whole.lastIndexOf(0xff, -2) + 1),
-  ];
-  copy.row(
-    "control/framing",
-    [sample.length, 0, 0, 0],
-    framed.map((bytes) => answersOf(bytes, sample.length).length),
-  );
+  const output = await ask(oracle, input);
+  const wanted = answersOf("Rust", output, END, sample.length);
+  checkFraming(copy, output, END, sample.length);
   const changed = async (program) => {
-    const given = answersOf(await ask(program, input), sample.length);
+    // A fault that leaves an answer out is not found by the answers that are missing.
+    const given = answersOf(program, await ask(program, input), END, sample.length);
     return wanted.filter((answer, index) => answer !== given[index]).length;
   };
   const rest = [...FAULTS];
-  await sideBySide(planters, PLANTERS, async (planter) => {
+  await sideBySide([...planters.entries()], PLANTERS, async ([index, planter]) => {
     // Without a fault the same copy, build and records show no difference.
-    copy.row(`faults/none-${planter.root.at(-1)}`, 0, await changed(await buildNative(planter)));
+    copy.row(`faults/none-${index}`, 0, await changed(await buildNative(planter)));
     for (let fault = rest.shift(); fault; fault = rest.shift()) {
       const [name, file, from, to] = fault;
       const restore = planter.edit(`blood/${file}.blood`, from, to);
@@ -346,7 +329,9 @@ const checkAll = (seed, count) =>
     await checkArguments(copy);
     const planters = Array.from(
       { length: PLANTERS },
-      (_, at) => new Copy(copy.scratch, `planter-${at}`),
+      // Each with a cache of its own: builds at once that share one can fail, since one replaces an
+      // object that another reads.
+      (_, at) => new Copy(path.join(copy.scratch, `planter-${at}`), "first"),
     );
     for (const each of [copy, ...planters]) addProbes(each);
     const web = ["build", "tomlprobe_web", "--release", "--target", "wasm32-unknown-unknown"];
