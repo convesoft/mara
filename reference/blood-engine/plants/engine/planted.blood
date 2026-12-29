@@ -201,5 +201,10 @@ pub fn longest_socket_path() -> u64 { std.os.UNIX_PATH_MAX }
 // refused: std.path.OsPath.is_absolute > std.path.host_flavor asks which host it runs on
 pub fn rooted(path: str) -> bool { std.path.OsPath.from_str(path).is_absolute() }
 
+// refused: cli.matches_bytes asks which host it runs on
+pub fn accepted(move spec: cli.Spec, args: [std.bytes.Bytes]) -> bool {
+    try { let _ = cli.matches_bytes(move spec, args)?; true } catch { cli.Usage { .. } => false }
+}
+
 // pure
 pub type Offset = u64 where self < 1000

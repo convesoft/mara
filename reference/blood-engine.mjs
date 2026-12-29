@@ -13,7 +13,7 @@
 // Out of scope: traps, running time, and what `std` does below the functions listed here, which is
 // reviewed once for each release of Blood.
 //
-// Needs Blood, Clang, glibc and `wasm-ld`. Takes 20 s for 84 checks. Writes the rows to
+// Needs Blood, Clang, glibc and `wasm-ld`. Takes 20 s for 85 checks. Writes the rows to
 // target/verify/blood-engine.json and the reachable code to blood-engine-reach.json there.
 //
 // @mara enforces ADR-PORT-ENGINE
@@ -24,7 +24,7 @@ import { run, verify } from "./blood-copy.mjs";
 import { checkout } from "./support.mjs";
 
 /**
- * The release of Blood whose `std` the three lists below were read for. For another one, read
+ * The release of Blood whose `std` the lists below were read for. For another one, read
  * `std` again, first of all the new files and functions, before you change this.
  */
 const REVIEWED = "0.0.25";
@@ -40,8 +40,21 @@ const TARGET = new Set([
   "std.os.target",
   "std.os.target_os",
 ]);
-/** What chooses the rules of paths by the target, in `std.path` too. */
-const HOST_PATHS = "std.path.host_flavor";
+/**
+ * The functions of `std` that ask for the target only to choose a faster way to the same answer. Any
+ * other one that asks is refused, as `cli.matches_bytes` and `std.path.host_flavor` are.
+ */
+const SAME_ANSWER = new Set([
+  "std.Vec.cap",
+  "std.hash.Blake3.update",
+  "std.hash.crc32_from",
+  "std.hash.hash_multi_chunk",
+  "std.hash.hash_multi_chunk_keyed",
+  "std.hash.mix_rows",
+  "std.hash.subtree_cv",
+  "std.json_onepass_struct",
+  "std.slice.sort_unstable",
+]);
 const PURE = new Set([...TARGET, "std.test.Asserts"]);
 /**
  * Functions whose answer differs with the target. The size of a type differs between native and
@@ -181,10 +194,9 @@ function effectOf({ name, kind, file, sig }, { uses, definitions }, memory) {
   if (/\bneeds\s*\{\s*[^\s}]/.test(sig)) return "takes a service from its caller";
   if (SERVICES.has(kind)) return `is a ${kind}`;
   if (name === "std.dbg") return "prints";
-  if (name === HOST_PATHS) return "asks which host it runs on";
   if (HOST.test(file) && !DATA.has(kind) && kind !== "trait" && !memory.includes(name))
     return `is host code in ${file}`;
-  if (!isStd(definitions.get(name)) && [...uses.get(name)].some((used) => TARGET.has(used)))
+  if (!SAME_ANSWER.has(name) && [...uses.get(name)].some((used) => TARGET.has(used)))
     return "asks which host it runs on";
   if (isStd(definitions.get(name))) return null;
   for (const used of uses.get(name)) {
