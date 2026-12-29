@@ -133,7 +133,10 @@ priv fn assert_contract(text: str, document: Document, last_lines: str) {
         let found: view Item = document.items[i]
         let (start, end) = (found.span.start(), found.span.end())
         assert text.matches_at(start, anchor(found.mid)) && found.line == lines.line(start)
+        // The whole last line, not only its end.
         assert text[0..end].ends_with(ends[i])
+        let line = end - ends[i].len()
+        assert line == 0 || text.byte(line - 1) == '\n'
         assert end == text.len() || std.text.is_whitespace(text.decode_char(end).c)
         assert found.body.start() >= start && found.body.end() == end
     }
@@ -212,7 +215,7 @@ test "narrative splits into units at headings and region boundaries" {
     assert [(unit.mentions.start, unit.mentions.end) for unit in document.units] == [(0, 1), (1, 1), (1, 2), (2, 2), (2, 2)]
     assert document.mentions.len() == 2
     assert unit_words(document, .Heading) == "an first item not second"
-    let body = unit_words(document, .Body)
+    let body = unit_words(document, .Body).split(" ")
     assert body.contains("quoted") && body.contains("lead")
 }
 

@@ -361,7 +361,7 @@ priv fn scaled(s: [u8], at: u64, negative: bool, n: u64, power_of_ten: i64) -> f
     if x != 0.0 {
         if scale > 308 { fail fault(s, at, .NumberRange) }
         if scale >= 0 { x = x * power(scale) } else { x = x / power(-scale) }
-        if x.to_bits() == 0x7ff0_0000_0000_0000 { fail fault(s, at, .NumberRange) }
+        if x.is_infinite() { fail fault(s, at, .NumberRange) }
     }
     if negative { -x } else { x }
 }
