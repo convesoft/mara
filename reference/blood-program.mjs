@@ -269,9 +269,12 @@ export async function checkOptions(copy) {
     ["program", "debug", "-o"],
     ["program", "debug", "extra", ...out],
     ["program", "debug", ...out, "--target"],
-    ...["--emit=exe", "--lto", "--asan", "--rt-prefix", "--emit-header", "--json", "--"].map(
-      (option) => ["program", "debug", ...out, option],
-    ),
+    ...["--emit=exe", "--lto", "--asan", "--rt-prefix", "--emit-header", "--"].map((option) => [
+      "program",
+      "debug",
+      ...out,
+      option,
+    ]),
   ];
   for (const command of refused) {
     const { status, stderr } = await copy.blood(command);
@@ -285,6 +288,24 @@ export async function checkOptions(copy) {
       },
     );
   }
+  // scripts/blood-evidence.mjs reads from it which source Blood evaluated.
+  const described = await copy.blood(["program", "debug", "--json", "-o", "../described/mara"]);
+  const isDocument = (text) => {
+    try {
+      return /^[0-9a-f]{64}$/.test(JSON.parse(text).evaluated);
+    } catch {
+      return false;
+    }
+  };
+  copy.row(
+    "options/--json prints only what Blood says of the library",
+    { status: 0, document: true, written: true },
+    {
+      status: described.status,
+      document: isDocument(described.stdout),
+      written: fs.existsSync(copy.file("described/mara")),
+    },
+  );
   // The others reach Blood, and the link where it needs them.
   const machine = { x64: "x86_64", arm64: "aarch64" }[process.arch];
   const options = ["--symbols", "--opt", "1", "--target", `${machine}-unknown-linux-gnu`];
