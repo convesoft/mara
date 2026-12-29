@@ -179,7 +179,7 @@ pub fn sorted_unstably(values: Vec<Sized>) -> Vec<Sized> {
 }
 
 // refused: uses std.Vec.try_push, whose answer depends on the target
-/// 4 on Linux and 7 as WebAssembly.
+/// How many fit depends on the allocator. A vector of functions took 4 on Linux and 7 as WebAssembly.
 pub fn room() -> u64 {
     let out: Vec<Sized> = []
     out.push(Sized { text: "", count: 0 })
