@@ -20,7 +20,27 @@ const integrationTests = "crates/mara/tests";
 const expressionOf = (suite, filter) => (filter ? `(${suite.filter}) & (${filter})` : suite.filter);
 const isRelease = (suite) => suite.args.includes("--release");
 
-/** The place in source of each test of a test binary, as the compiler recorded it. */
+/**
+ * Runs Cargo so that it writes only below `checkout`, and so that its messages show every setting of
+ * the compiler. These variables precede all configuration files, which can name another directory,
+ * and flags or wrappers that Cargo's messages leave out.
+ */
+const cargo = (checkout, args) => {
+  const target = path.join(checkout, "target");
+  const env = {
+    CARGO_TARGET_DIR: target,
+    CARGO_BUILD_BUILD_DIR: target,
+    CARGO_ENCODED_RUSTFLAGS: "",
+    RUSTC_WRAPPER: "",
+    RUSTC_WORKSPACE_WRAPPER: "",
+  };
+  return run("cargo", args, { cwd: checkout, env });
+};
+
+/**
+ * The place in source of each test of a test binary, as the compiler recorded it, without the tests
+ * whose name is not after a `fn` there, because a macro got the name and made the test.
+ */
 async function placesOf(checkout, id, file) {
   // libtest gives places only in the output that it calls unstable. rust-toolchain.toml pins it.
   const args = ["--list", "--format", "json", "-Zunstable-options"];
@@ -29,17 +49,18 @@ async function placesOf(checkout, id, file) {
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+  const lines = new Map();
   return events
     .filter(({ event }) => event === "discovered")
-    .map(({ name, source_path: source, start_line: line }) => {
-      if (typeof source !== "string" || !Number.isInteger(line)) {
+    .flatMap(({ name, source_path: source, start_line: line, start_col: column }) => {
+      if (typeof source !== "string" || !Number.isInteger(line) || !Number.isInteger(column)) {
         stop(`no evidence: ${id} does not say where ${name} is`);
       }
-      return {
-        name: `${id} ${name}`,
-        path: path.relative(checkout, path.resolve(checkout, source)),
-        line,
-      };
+      const full = path.resolve(checkout, source);
+      if (!lines.has(full)) lines.set(full, fs.readFileSync(full, "utf8").split("\n"));
+      const before = [...(lines.get(full)[line - 1] ?? "")].slice(0, column - 1).join("");
+      if (!/\bfn\s+$/.test(before)) return [];
+      return [{ name: `${id} ${name}`, path: path.relative(checkout, full), line }];
     });
 }
 
@@ -62,7 +83,7 @@ async function buildTests(checkout, args) {
   const release = options.includes("--release");
   const command = ["nextest", "list", "--locked", "--list-type", "binaries-only", ...options];
   const formats = ["--message-format", "json", "--cargo-message-format", "json-render-diagnostics"];
-  const { stdout } = await run("cargo", [...command, ...formats], { cwd: checkout });
+  const { stdout } = await cargo(checkout, [...command, ...formats]);
   const messages = stdout
     .split("\n")
     .filter(Boolean)
@@ -78,9 +99,7 @@ async function buildTests(checkout, args) {
     path.join(target, name),
   );
   fs.writeFileSync(path.join(checkout, binaries), JSON.stringify(built));
-  const ofCargo = await run("cargo", ["metadata", "--format-version", "1", "--locked"], {
-    cwd: checkout,
-  });
+  const ofCargo = await cargo(checkout, ["metadata", "--format-version", "1", "--locked"]);
   fs.writeFileSync(path.join(checkout, metadata), ofCargo.stdout);
 
   const meta = built["rust-build-meta"];
@@ -129,7 +148,7 @@ async function listEveryTest(checkout) {
   let hasTests = false;
   if (fs.existsSync(path.join(checkout, "Cargo.toml"))) {
     const args = ["metadata", "--format-version", "1", "--no-deps", "--locked"];
-    const { packages } = JSON.parse((await run("cargo", args, { cwd: checkout })).stdout);
+    const { packages } = JSON.parse((await cargo(checkout, args)).stdout);
     const targets = packages.find(({ name }) => name === "mara")?.targets ?? [];
     hasTests = targets.some(({ kind }) => kind.includes("test"));
   }
@@ -212,6 +231,10 @@ const exactly = (name) => {
  */
 export async function runSuites(checkout, suites, options) {
   const { artifacts, directory, filter, credited, full } = options;
+  // A source can hold a link of this name, and then the builds and removals would follow it.
+  if (fs.lstatSync(path.join(checkout, "target"), { throwIfNoEntry: false })) {
+    stop("no evidence: the source holds `target`, where the run builds");
+  }
   const results = {};
   const places = [];
   let substitutes = {};

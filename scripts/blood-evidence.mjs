@@ -319,15 +319,21 @@ async function packageProblems(packages, artifacts, configuration, scratch, comp
   const found = new Set();
   for (const tarball of packages) {
     let holdsArtifact = false;
-    const directory = fs.mkdtempSync(path.join(scratch, "package-"));
+    const directory = fs.realpathSync(fs.mkdtempSync(path.join(scratch, "package-")));
     await run("tar", ["-xzf", tarball, "-C", directory]);
     for (const name of artifactNames) {
       const packaged = configuration.artifacts[name]?.packaged;
       if (packaged === undefined) continue;
       const file = path.join(directory, "package", packaged);
       if (!fs.existsSync(file)) continue;
-      found.add(name);
       holdsArtifact = true;
+      // The bytes at the end of a link are not in the package, and npm installs no link.
+      const { nlink } = fs.lstatSync(file);
+      if (fs.realpathSync(file) !== file || !fs.statSync(file).isFile() || nlink !== 1) {
+        problems.push(`${path.basename(tarball)} holds ${packaged} as no regular file of its own`);
+        continue;
+      }
+      found.add(name);
       if (artifacts[name] === undefined) {
         problems.push(`${path.basename(tarball)} holds ${packaged}, which this run did not build`);
       } else if (fileHash(file) !== artifacts[name].sha256) {

@@ -166,7 +166,7 @@ test("a declared integration test that no build has is a problem", () => {
     const other = { ...row, path, line: 9, test: "z", name: "mara::value z", state: "pass" };
     const execution = placedRows(
       [{ ...row, ...changes }, other],
-      [...places, ["mara::value z", path, 10] as Place].map(([name, path, line]) => ({
+      [...places, ["mara::value z", path, 9] as Place].map(([name, path, line]) => ({
         name,
         path,
         line,
@@ -176,29 +176,30 @@ test("a declared integration test that no build has is a problem", () => {
   };
   const problems = (path: string, ...places: Place[]) => check({ path }, places);
   const absent = (path: string) => [`no build has the test: ${path}:3 a`];
-  // The compiler gives the line of the name, which attributes can precede.
-  assert.deepEqual(problems(TESTS, ["mara::value a", TESTS, 5]), []);
-  assert.deepEqual(problems(TESTS, ["mara::value a::case_1", TESTS, 4]), []);
-  assert.deepEqual(problems(TESTS, ["mara::value b", TESTS, 5]), absent(TESTS));
+  assert.deepEqual(problems(TESTS, ["mara::value a", TESTS, 3]), []);
+  assert.deepEqual(problems(TESTS, ["mara::value b", TESTS, 3]), absent(TESTS));
+  // A macro made these, and nothing shows that it made them of the declaration.
+  assert.deepEqual(problems(TESTS, ["mara::value a", TESTS, 5]), absent(TESTS));
+  assert.deepEqual(problems(TESTS, ["mara::value a::case_1", TESTS, 3]), absent(TESTS));
   // The name of the test, in another declaration of the file or in another file.
   assert.deepEqual(problems(TESTS, ["mara::value inner::a", TESTS, 12]), absent(TESTS));
   for (const path of ["value/mod.rs", "value/unused.rs", "support/shared.rs"]) {
     const file = `crates/mara/tests/${path}`;
     const [other, inFile]: Place[] = [
-      ["mara::value unused::a", TESTS, 5],
-      ["mara::value anywhere::a", file, 5],
+      ["mara::value unused::a", TESTS, 3],
+      ["mara::value anywhere::a", file, 3],
     ];
     assert.deepEqual(problems(file, other), absent(file));
     // Whatever module a `#[path]` makes of it.
     assert.deepEqual(problems(file, inFile), []);
   }
   const inner = { path: TESTS, suite: "deep::inner" };
-  assert.deepEqual(check(inner, [["mara::value deep::inner::a", TESTS, 5]]), []);
-  assert.deepEqual(check(inner, [["mara::value inner::a", TESTS, 5]]), absent(TESTS));
+  assert.deepEqual(check(inner, [["mara::value deep::inner::a", TESTS, 3]]), []);
+  assert.deepEqual(check(inner, [["mara::value inner::a", TESTS, 3]]), absent(TESTS));
   // A case counts only for the declaration that the build made it of.
   const ran = { path: TESTS, name: "mara::value a", state: "pass" };
-  assert.deepEqual(check(ran, [["mara::value a", TESTS, 5]]), []);
-  assert.deepEqual(check(ran, [["mara::value a", "crates/mara/tests/b.rs", 5]]), [
+  assert.deepEqual(check(ran, [["mara::value a", TESTS, 3]]), []);
+  assert.deepEqual(check(ran, [["mara::value a", "crates/mara/tests/b.rs", 3]]), [
     `misplaced: ${TESTS}:3 mara::value a`,
   ]);
 });
@@ -242,6 +243,38 @@ test("a substitute addon loads with the exports of the artifact and fails each c
   execFileSync("rustc", [...options, "-o", first, `${first}.rs`], { cwd: repository });
   await buildSubstitute(repository, "addon", first, second);
   assert.match(callOf(second).stderr, /Error: a substitute answers nothing/);
+});
+
+// @mara verifies ADR-PORT-REPORTS
+test("a substitute module has the signatures of the artifact and traps on each call", async (t) => {
+  const directory = temporary(t);
+  const [first, second] = ["first", "second"].map((name) => path.join(directory, `${name}.wasm`));
+  fs.writeFileSync(
+    `${first}.rs`,
+    '#[unsafe(no_mangle)]\npub extern "C" fn sum(a: u64, b: u64) -> u64 { a + b }\n' +
+      '#[unsafe(no_mangle)]\npub extern "C" fn half(a: f64) -> f64 { a / 2.0 }\n' +
+      '#[unsafe(no_mangle)]\npub extern "C" fn nothing() {}\n',
+  );
+  const options = ["--edition", "2024", "--crate-name", "first", "--crate-type", "cdylib"];
+  const target = ["--target", "wasm32-unknown-unknown"];
+  execFileSync("rustc", [...options, ...target, "-o", first, `${first}.rs`], { cwd: repository });
+  await buildSubstitute(repository, "browser", first, second);
+  const functionsOf = (file: string) => {
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(file)));
+    const isFunction = (entry: [string, unknown]): entry is [string, CallableFunction] =>
+      typeof entry[1] === "function";
+    return Object.entries(exports).filter(isFunction);
+  };
+  const lengths = (file: string) => functionsOf(file).map(([name, { length }]) => [name, length]);
+  assert.deepEqual(lengths(first).sort(), [
+    ["half", 1],
+    ["nothing", 0],
+    ["sum", 2],
+  ]);
+  assert.deepEqual(lengths(second).sort(), lengths(first).sort());
+  for (const [name, call] of functionsOf(second)) {
+    assert.throws(() => call(...(name === "sum" ? [1n, 2n] : [1])), WebAssembly.RuntimeError);
+  }
 });
 
 describe.skipIf(!isInstalled)("blood-evidence suites", { concurrent: true }, () => {
@@ -428,6 +461,63 @@ fn prints_nightly() {
     assert.doesNotMatch(debugged.stdout, /proven/);
   });
 
+  // @mara verifies ADR-PORT-REPORTS
+  test("a disabled declaration takes no result of a test that a macro makes", async (t) => {
+    const enabled = `#[test]\nfn prints_two() {\n    assert_eq!(printed(), "2\\n");\n}\n`;
+    const macro =
+      "macro_rules! check { ($name:ident) => {\n" +
+      '    #[test] fn $name() { assert_eq!(printed(), "2\\n"); }\n} }\n';
+    assert.ok(rustTests.includes(enabled));
+    const disabled = "#[cfg(any())]\n#[test]\nfn prints_two() { panic!() }";
+    const project = withSuites(t, { functional: debugSuite });
+    // Below the declaration, and on its line.
+    for (const between of ["\n\n", " "]) {
+      const replaced = rustTests.replace(enabled, `${disabled}${between}check!(prints_two);\n`);
+      project.commit({ [TESTS]: macro + replaced });
+      const borrowed = await project.evidence("suite:functional");
+      assert.equal(borrowed.status, 1, borrowed.output);
+      assert.match(borrowed.stderr, /misplaced: .*value\.rs:\d+ mara::value prints_two/);
+      assert.match(borrowed.stdout, /Contracts of Rust alone: 0 proven, 1 not/);
+    }
+  });
+
+  // @mara verifies ADR-PORT-REPORTS
+  test("no flag of Cargo's configuration changes which tests a build has", async (t) => {
+    const project = withSuites(t, { performance: releaseSuite });
+    for (const table of ["build", "target.'cfg(all())'"]) {
+      const flags = `[${table}]\nrustflags = ["-C", "debug-assertions=yes"]\n`;
+      project.commit({ ".cargo/config.toml": flags });
+      const result = await project.evidence("suite:performance");
+      assert.equal(result.status, 0, result.output);
+      const report = fs.readFileSync(project.file("performance.xml"), "utf8");
+      assert.match(report, /needs_a_release_build/, table);
+      assert.doesNotMatch(report, /needs_a_debug_build/, table);
+    }
+  });
+
+  // @mara verifies ADR-PORT-REPORTS
+  test("a run builds and removes nothing in the target directory of its user", async (t) => {
+    const project = withSuites(t, { functional: debugSuite });
+    const shared = temporary(t);
+    const kept = path.join(shared, "debug/mara");
+    write(shared, { "debug/mara": "the build of the user\n" });
+    const directories = `[build]\ntarget-dir = '${shared}'\nbuild-dir = '${shared}'\n`;
+    project.commit({ ".cargo/config.toml": directories });
+    const elsewhere = await project.evidence("suite:functional");
+    assert.deepEqual(fs.readdirSync(shared, { recursive: true }).sort(), ["debug", "debug/mara"]);
+    assert.equal(fs.readFileSync(kept, "utf8"), "the build of the user\n");
+    assert.equal(elsewhere.status, 0, elsewhere.output);
+
+    // Git ignores a directory `target/`, but not a link of that name.
+    fs.rmSync(path.join(project.directory, "target"), { recursive: true });
+    fs.symlinkSync(shared, path.join(project.directory, "target"));
+    project.commit({ ".cargo/config.toml": "" });
+    const linked = await project.evidence("suite:functional");
+    assert.equal(fs.readFileSync(kept, "utf8"), "the build of the user\n");
+    assert.equal(linked.status, 1, linked.output);
+    assert.match(linked.stderr, /the source holds `target`, where the run builds/);
+  });
+
   // @mara verifies ADR-PORT-PROOF
   test("integration tests that Cargo does not build leave no full proof", async (t) => {
     const project = new Project(t, { [TESTS]: rustTests });
@@ -501,6 +591,43 @@ fn prints_nightly() {
       const result = await project.evidence("release", ...args);
       assert.equal(result.status, 1, args.join(" "));
       assert.match(result.stderr, reason);
+    }
+  });
+
+  // @mara verifies ADR-PORT-REPORTS
+  test("a package holds an artifact only as a regular file of its own", async (t) => {
+    const project = new Project(t);
+    const built = await project.evidence("release");
+    assert.equal(built.status, 0, built.output);
+    const release = project.file("artifacts/release/mara");
+    // The right bytes, but at the end of a link, which npm does not install.
+    const makers = {
+      file: (bin: string) => {
+        fs.mkdirSync(bin);
+        fs.symlinkSync(release, path.join(bin, "mara"));
+      },
+      directory: (bin: string) => fs.symlinkSync(path.dirname(release), bin),
+      hard: (bin: string) => {
+        fs.mkdirSync(bin);
+        fs.copyFileSync(release, path.join(bin, "a"));
+        fs.linkSync(path.join(bin, "a"), path.join(bin, "mara"));
+      },
+    };
+    const links = temporary(t);
+    const linked = Object.entries(makers).map(([name, make]) => {
+      write(path.join(links, name), { "package/package.json": "{}" });
+      make(path.join(links, name, "package/bin"));
+      const file = path.join(links, `${name}.tgz`);
+      execFileSync("tar", ["-czf", file, "-C", path.join(links, name), "package"]);
+      return file;
+    });
+    const only = await project.evidence(
+      "release",
+      ...linked.flatMap((file) => ["--package", file]),
+    );
+    assert.equal(only.status, 1, only.output);
+    for (const name of Object.keys(makers)) {
+      assert.ok(only.stderr.includes(`${name}.tgz holds bin/mara as no regular file`), only.stderr);
     }
   });
 

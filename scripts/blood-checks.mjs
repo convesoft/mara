@@ -205,29 +205,19 @@ const integrationTests = "crates/mara/tests/";
 
 /**
  * The rows of `execution`, each of an integration test with `built`: whether a build has this very
- * declaration. The compiler gives the file and line of each test in `places`. The test is of the
- * last declaration at or above that line, so a name that another place shares decides nothing. A case
+ * declaration. The compiler gives the file and line of each test in `places`, and only the declaration
+ * on exactly that line is the test: one that a macro makes elsewhere decides nothing about it. A case
  * whose test is elsewhere gets the state `misplaced`.
  */
 export function placedRows(execution, places) {
-  const lines = new Map(
-    [...Map.groupBy(execution, ({ path }) => path)].map(([path, rows]) => [
-      path,
-      [...new Set(rows.map(({ line }) => line))].sort((a, b) => a - b),
-    ]),
-  );
-  const at = Map.groupBy(places, ({ path, line }) => {
-    const declared = (lines.get(path) ?? []).findLast((first) => first <= line);
-    return `${path}:${declared}`;
-  });
+  const at = Map.groupBy(places, ({ path, line }) => `${path}:${line}`);
   return execution.map((row) => {
     if (!row.path.startsWith(integrationTests)) return row;
-    const declared = `::${row.suite === "" ? "" : `${row.suite}::`}${row.test}::`;
+    const declared = `::${row.suite === "" ? "" : `${row.suite}::`}${row.test}`;
     const built = (at.get(`${row.path}:${row.line}`) ?? []).some(
-      // The name of a declared function is a module of the cases that a macro makes of it.
       ({ name }) =>
         (row.name === "" || row.name === name) &&
-        `::${name.slice(name.indexOf(" ") + 1)}::`.includes(declared),
+        `::${name.slice(name.indexOf(" ") + 1)}`.endsWith(declared),
     );
     return { ...row, built, state: row.name === "" || built ? row.state : "misplaced" };
   });

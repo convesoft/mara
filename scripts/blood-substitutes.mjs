@@ -3,22 +3,36 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { run } from "./blood-process.mjs";
+import { run, stop } from "./blood-process.mjs";
 
 const executable = "fn main() { std::process::exit(97) }\n";
 
 // The linker makes this function, which only prepares the memory of a module.
 const byLinker = "__wasm_call_ctors";
 
-/** A WebAssembly module whose exported `functions` all trap, except that of the linker. */
+const numbers = ["i32", "i64", "f32", "f64"];
+
+/**
+ * A WebAssembly module whose exported `functions` have the signatures of the artifact's, which
+ * JavaScript can inspect without a call, and all trap, except that of the linker.
+ */
 const browserModule = (functions) =>
   functions
-    .filter((name) => name !== byLinker)
-    .map(
-      (name, index) =>
+    .filter(({ name }) => name !== byLinker)
+    .map(({ name, type: { parameters, results } }, index) => {
+      if (
+        results.length > 1 ||
+        ![...parameters, ...results].every((type) => numbers.includes(type))
+      ) {
+        stop(`no substitute has the signature of ${name}: (${parameters}) -> (${results})`);
+      }
+      const inputs = parameters.map((type) => `_: ${type}`).join(", ");
+      const output = results.map((type) => ` -> ${type}`).join("");
+      return (
         `#[unsafe(export_name = ${JSON.stringify(name)})]\n` +
-        `pub extern "C" fn f${index}() { core::arch::wasm32::unreachable() }\n`,
-    )
+        `pub extern "C" fn f${index}(${inputs})${output} { core::arch::wasm32::unreachable() }\n`
+      );
+    })
     .join("");
 
 /** A Node addon whose exported `functions` all throw. */
@@ -59,10 +73,16 @@ async function addonFunctions(file) {
   return JSON.parse((await run(process.execPath, ["-e", script, file])).stdout);
 }
 
-const browserFunctions = (file) =>
-  WebAssembly.Module.exports(new WebAssembly.Module(fs.readFileSync(file)))
-    .filter(({ kind }) => kind === "function")
-    .map(({ name }) => name);
+/** The functions that a WebAssembly module exports, each with its `type`. */
+async function browserFunctions(file) {
+  const script =
+    "const module = new WebAssembly.Module(fs.readFileSync(process.argv[1]));" +
+    "const all = WebAssembly.Module.exports(module).filter(({ kind }) => kind === 'function');" +
+    "process.stdout.write(JSON.stringify(all));";
+  // Only with this option does V8 give the types.
+  const args = ["--experimental-wasm-type-reflection", "-e", script, file];
+  return JSON.parse((await run(process.execPath, args)).stdout);
+}
 
 /**
  * Builds the substitute `output` for the artifact `name`, which is `file`, with the Rust toolchain
@@ -77,10 +97,11 @@ export async function buildSubstitute(checkout, name, file, output) {
     options = ["--crate-type", "cdylib"];
     if (isMac) options.push("-Clink-arg=-Wl,-undefined,dynamic_lookup");
   } else if (name === "browser") {
-    const functions = browserFunctions(file);
+    const functions = await browserFunctions(file);
     source = browserModule(functions);
     options = ["--crate-type", "cdylib", "--target", "wasm32-unknown-unknown"];
-    if (functions.includes(byLinker)) options.push(`-Clink-arg=--export=${byLinker}`);
+    if (functions.some((each) => each.name === byLinker))
+      options.push(`-Clink-arg=--export=${byLinker}`);
   }
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.writeFileSync(`${output}.rs`, source);
