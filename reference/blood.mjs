@@ -52,8 +52,8 @@ const SANDBOX_TESTS = ["mara/sandbox/confinement_tests.blood"];
 const SANDBOX_CONTROL = "mara.sandbox.the helper without an attempt passes";
 
 /**
- * The files whose tests use the host, so they run each time. The tests of every other file must stay
- * pure, so that Blood caches their verdicts.
+ * The files whose tests use the host. Blood runs them each time, as it does those that count steps
+ * with `std.perf`. The tests of every other file must stay pure, so that Blood caches their verdicts.
  */
 const HOST_TESTS = [...SANDBOX_TESTS];
 
@@ -71,7 +71,7 @@ const COLD = ["status", "failed", "refused", "skipped", "executed", "cached"];
 const UNPORTED = "mara: error[unavailable-operation]: this build in Blood does not run `";
 const BROKEN = { status: 1, cached: false, stop: "Failed" };
 
-/** The test files of `copy` outside `HOST_TESTS`, and how many tests they declare. */
+/** The test files of `copy` that must stay pure, and how many tests they declare. */
 function pureTests(copy) {
   const root = copy.file("blood");
   const files = fs
@@ -80,10 +80,11 @@ function pureTests(copy) {
     .sort();
   const missing = HOST_TESTS.filter((file) => !files.includes(file));
   if (missing.length) throw new Error(`HOST_TESTS names no file: ${missing}`);
-  const pure = files.filter((file) => !HOST_TESTS.includes(file));
-  const declared = pure.flatMap(
-    (file) => fs.readFileSync(path.join(root, file), "utf8").match(/^test "/gm) ?? [],
+  const text = (file) => fs.readFileSync(path.join(root, file), "utf8");
+  const pure = files.filter(
+    (file) => !HOST_TESTS.includes(file) && !/\bstd\.perf\./.test(text(file)),
   );
+  const declared = pure.flatMap((file) => text(file).match(/^test "/gm) ?? []);
   return { files: pure, count: declared.length };
 }
 
