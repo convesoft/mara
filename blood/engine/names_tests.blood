@@ -1,0 +1,25 @@
+namespace engine.names
+
+/// `count` names as a message shows them.
+priv fn names(count: u64) -> Vec<str> { ["`N$n`" for n in 0..count] }
+
+// lists_ten_names_then_counts_the_rest of crates/mara-engine/src/validation/tests.rs.
+test "a list has ten names and then counts the rest" {
+    let ten = std.text.join(names(10), ", ")
+    assert list(names(10), 10) == ten
+    assert list(names(11), 11) == "$ten, and 1 more"
+    assert list(names(25), 25) == "$ten, and 15 more"
+    assert list(names(0), 0) == ""
+    // The names after the tenth need not be made.
+    assert list(names(10), 25) == "$ten, and 15 more"
+}
+
+test "a label has spaces and starts with a capital" {
+    assert label("refines") == "Refines"
+    assert label("depends_on") == "Depends on"
+    assert label("a") == "A"
+    assert label("a__b_") == "A  b "
+    assert label("") == ""
+    assert label("Id") == "Id"
+    assert label("élan_vital") == "élan vital"
+}

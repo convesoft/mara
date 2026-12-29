@@ -1,0 +1,87 @@
+/// The answers that oracle.rs also prints, byte for byte. records.mjs describes the records.
+namespace cyclesprobe
+
+priv struct Reader { at: u64 }
+
+/// The next number of `text`, after one byte that ends what is before it.
+priv fn Reader.number(mut r: Reader, text: [u8]) -> u64 {
+    r.at += 1
+    let n: u64 = 0
+    while text[r.at] >= '0' {
+        n = n * 10 + (text[r.at] - '0').to_u64()
+        r.at += 1
+    }
+    n
+}
+
+/// The relations in the order of their names, in which validation goes through them.
+const RELATIONS: [str; 4] = ["a", "depends_on", "refines", "x_y_z"]
+
+/// The answer to each line of `text`, on a line.
+pub fn run(text: [u8]) -> std.bytes.Bytes fails { engine.cycles.GraphTooLarge } {
+    let out = std.bytes.Bytes.new()
+    let r = Reader { at: 0 }
+    while r.at < text.len() {
+        let kind = text[r.at]
+        r.at += 1
+        if kind == 'C' { relations(text, mut r, mut out)? } else { plan(text, mut r, mut out)? }
+        out.push_byte('\n')
+        r.at += 1
+    }
+    out
+}
+
+/// The findings of an acyclic relation after another, as validation makes them.
+priv fn relations(text: [u8], mut r: Reader, mut out: std.bytes.Bytes) fails { engine.cycles.GraphTooLarge } {
+    let items = r.number(text)
+    let turned = r.number(text) == 1
+    let edges: Vec<Vec<engine.cycles.RelationEdge>> = [[] for _ in RELATIONS]
+    for _ in 0..r.number(text) {
+        let relation = r.number(text)
+        let source = r.number(text)
+        let target = r.number(text)
+        edges[relation].push(engine.cycles.RelationEdge { source, target, line: r.number(text) })
+    }
+    let work = engine.WorkCounts {}
+    let found = std.bytes.Bytes.new()
+    for relation in 0..RELATIONS.len() {
+        for cycle in engine.cycles.relation_cycles(edges[relation], mut work)? {
+            let first = cycle[..std.num.min(cycle.len(), engine.names.NAMED)]
+            let names = ["`REQ-X${if turned { items - 1 - on.item } else { on.item }}`" for on in first]
+            let message = engine.cycles.message(RELATIONS[relation], names, cycle.len())
+            for i in 0..cycle.len() {
+                found.push_str(";${cycle[i].item} ${cycle[i].line} ${if i == 0 { 1u64 } else { 0 }} $message")
+            }
+        }
+    }
+    out.push_str("C ${work.check_steps}")
+    out.push_bytes(found)
+}
+
+/// How admission refuses a plan with a version that no rule has, which tells how many it counted.
+priv fn plan(text: [u8], mut r: Reader, mut out: std.bytes.Bytes) fails { engine.cycles.GraphTooLarge } {
+    let relations = r.number(text)
+    let turned = r.number(text) == 1
+    let planned = r.number(text)
+    let rules = engine.cycles.RuleGraph.new()
+    let head = ""
+    let atoms: Vec<str> = []
+    for rule in 0..r.number(text) {
+        let heads: Vec<str> = []
+        for _ in 0..r.number(text) { heads.push(relation(r.number(text), relations, turned)) }
+        let reads: Vec<str> = []
+        for _ in 0..r.number(text) {
+            let form = r.number(text)
+            let read = relation(r.number(text), relations, turned)
+            if rule == planned && form == 0 { atoms.push(read.clone()) }
+            reads.push(read)
+        }
+        if rule == planned { head = heads[0].clone() }
+        rules.rule(heads, reads)
+    }
+    let versions = rules.recursion()?.versions(head, atoms)
+    if versions == 0 { out.push_str("P a plan is admitted only for a recursive rule") }
+    else { out.push_str("P this rule has plan versions 0 to ${versions - 1}, each planned once") }
+}
+
+priv fn relation(at: u64, count: u64, turned: bool) -> str { "r${if turned { count - 1 - at } else { at }}" }

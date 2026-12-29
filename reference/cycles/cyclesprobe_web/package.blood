@@ -1,0 +1,7 @@
+/// The WebAssembly module of `cyclesprobe`.
+Package {
+    name: "cyclesprobe_web"
+    caps: []
+    deps: [Dep { name: "cyclesprobe", caps: [] }]
+    ffi: Ffi { symbols: ["cyclesprobe_run"] }
+}

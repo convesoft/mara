@@ -1,0 +1,6 @@
+/// Prints the cycles and the recursion that the engine finds, for reference/cycles.mjs. Not part of the port.
+Package {
+    name: "cyclesprobe"
+    caps: []
+    deps: [Dep { name: "engine", caps: [] }]
+}

@@ -5,6 +5,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "cmark", caps: [] },
+        Dep { name: "graph", source: .Blood, caps: [] },
         Dep { name: "textnorm", caps: [] },
         Dep { name: "tomlread", caps: [] },
     ]
