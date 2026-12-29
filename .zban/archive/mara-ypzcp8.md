@@ -32,4 +32,4 @@ Ruled out: a separate test program with its own C host, which did not run the pr
 
 - As Rust's runtime does, the program opens `/dev/null` in place of a standard stream that is closed when it starts.
 - A client that closed its output ends the session with the next line that is no message, with status 0, also before the handshake. An unwritten answer to `initialize`, `ping` or `server/discover` before the handshake still fails the session.
-- `dev verify mcp` has 22 new rows for these, 248 in all. On the program before, 4 of the 11 rows of each build fail.
+- `dev verify mcp` has 22 new rows for these, 248 in all, and 250 with the order of a burst (mara-2y2qqj). On the program before, 4 of the 11 rows of each build fail.

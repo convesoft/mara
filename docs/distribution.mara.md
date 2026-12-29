@@ -649,6 +649,8 @@ On each native platform that [Packages](#packages) lists for a published version
 
 - **Decision** In the Blood executable, use the framing and JSON primitives that match the [Rust server](hosts.mara.md#01M7J0N6M9GKB113E35X5QPTZY). Keep Mara’s negotiation, tool definitions, request validation, cancellation and response ordering. Read new messages while a handler is busy.
 - **Decision** Preserve older protocol revisions, including `2024-11-05` and `2025-03-26`. For `ping` and `tools/list`, accept omitted parameters, `null` and an empty object as the reference does.
+- **Decision** Answer messages that arrive at once in the order of their lines, one answer for each request. This includes a broken message and an ID that is still in use. Only tool calls, which run at once, can answer later. The Rust server can send the error for a broken message before earlier answers, and it loses an answer when an ID repeats. The maintainer approved this difference on 2026-12-29.
+- **Decision** Leave out two defects of the library in Rust. The version that a handshake settled stays when a later handshake asks for an unknown one. A canceled call never answers, also when its ID is used again.
 - **Rejected** Passing every message straight to the pinned MCP session. It refused both of those versions and rejected the two requests with `null` parameters.
 
 ---
