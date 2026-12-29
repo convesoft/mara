@@ -15,8 +15,8 @@
 // It builds disposable copies, and every daemon runs in directories of its own. Prints one JSON array
 // of rows {id, expected, actual} and exits as `dev verify cli` does. Linux only.
 //
-// Needs Blood, Clang, `flock`, `script` and the Rust build. Takes 35 s for 90 checks, 8 of them faults
-// that must be found. Writes the rows to target/verify/daemon.json.
+// Needs Blood, Clang, `flock`, `script`, `unshare` with user namespaces and the Rust build. Takes 35 s
+// for 96 checks, 8 of them faults that must be found. Writes the rows to target/verify/daemon.json.
 //
 // @mara verifies ADR-ON-DEMAND-DAEMON
 // @mara verifies ADR-DAEMON-PER-VERSION

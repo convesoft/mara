@@ -60,7 +60,7 @@ priv fn run_plan(plan: [u8]) -> Option<mara.daemon.Reply> needs { Steps, Memory 
 /// The operations of Mara, as the daemon runs them. It keeps nothing between requests yet: `open` and
 /// `forget` are for the caches of a session.
 // @mara implements REQ-SAME-RESULT-ON-EVERY-HOST
-pub layer Handler.Mara: mara.daemon.Handler needs { Steps, Memory, mara.daemon.Json, std.os.Libc } {
+pub layer Handler.Mara: mara.daemon.Handler needs { Steps, Memory, mara.daemon.Json, mara.daemon.C, std.os.Libc } {
     fn head(frame: [u8]) -> Option<mara.daemon.Head> { (try mara.daemon.Head.unpack(contained(HEAD, frame)?)).ok() }
     fn prepare(frame: [u8]) -> Option<mara.daemon.Prepared> {
         let answer = contained(PREPARE, frame)?

@@ -69,14 +69,14 @@ pub fn daemon_start(args: mara.cli.Args, project: Option<Vec<u8>>, cwd: Result<V
 priv fn refused_root(path: str, why: str) -> mara.cli.Failure { mara.cli.Failure.usage("`--allow-project`: `$path` $why") }
 
 /// The canonical paths of the directories that `--allow-project` names.
-priv fn allowed_roots(paths: Vec<str>, cwd: Result<Vec<u8>, str>) -> Vec<str> needs { std.os.Libc } fails { mara.cli.Failure } {
+priv fn allowed_roots(paths: Vec<str>, cwd: Result<Vec<u8>, str>) -> Vec<str> needs { mara.daemon.C, std.os.Libc } fails { mara.cli.Failure } {
     let base = match cwd { .Ok(path) => path, .Err(why) => fail mara.cli.Failure.io("cannot read the working directory: $why") }
     let roots: Vec<str> = []
     for path in paths {
-        let (root, is_directory) = canonical(mara.daemon.resolved(base, std.bytes.of_str(path))) catch {
+        let root = canonical(mara.daemon.resolved(base, std.bytes.of_str(path))) catch {
             std.os.Errno { code } => fail refused_root(path, "cannot be resolved: ${mara.daemon.os_text(code)}")
         }
-        if !is_directory { fail refused_root(path, "names no directory") }
+        if !names_directory(root) { fail refused_root(path, "names no directory") }
         roots.push(std.text.from_utf8(root) catch { _ => fail refused_root(path, "is not UTF-8") })
     }
     roots

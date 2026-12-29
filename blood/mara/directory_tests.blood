@@ -6,10 +6,10 @@ priv fn place(base: Vec<u8>, name: str) -> str { mara.daemon.shown(mara.daemon.j
 
 // @mara verifies REQ-ONE-PROJECT-PER-OPERATION
 test "a request selects the project it names or the nearest above it" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, mara.daemon.C } {
         let dir = std.r#test.TempDir.with_prefix("mara-root")?
         defer std.r#test.TempDir.close(move dir)?
-        let (base, _) = canonical(bytes(dir.path()))?
+        let base = canonical(bytes(dir.path()))?
         for made in ["a/.mara", "a/b/c", "old/.mara", "old/x", "linked/x", "none/.mara"] { std.sys.Fs.make_dir_all(place(base, made))? }
         std.sys.write_text(place(base, "a/.mara/config.toml"), "")?
         std.sys.write_text(place(base, "old/.mara/project.toml"), "")?
@@ -33,15 +33,23 @@ test "a request selects the project it names or the nearest above it" {
 }
 
 test "a canonical path has no link, and a removed directory has none" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, mara.daemon.C } {
         let dir = std.r#test.TempDir.with_prefix("mara-path")?
         defer std.r#test.TempDir.close(move dir)?
-        let (base, _) = canonical(bytes(dir.path()))?
+        let base = canonical(bytes(dir.path()))?
         std.sys.write_text("${dir.path()}/file", "")?
         std.os.symlink("file", "${dir.path()}/link")?
-        let (file, is_directory) = canonical(bytes("${dir.path()}/./link"))?
-        assert file == mara.daemon.joined(base, bytes("file")) && !is_directory
+        let file = canonical(bytes("${dir.path()}/./link"))?
+        assert file == mara.daemon.joined(base, bytes("file")) && !names_directory(file) && names_directory(base)
+        let long = std.bytes.Bytes.new()
+        for _ in 0..5000u64 { long.push_byte('x') }
+        std.os.symlink("loop", "${dir.path()}/loop")?
         assert (try canonical(bytes("${dir.path()}/none"))) is .Err(e) && e.code == std.os.ENOENT
         assert (try canonical(bytes("${dir.path()}/file/x"))) is .Err(e) && e.code == std.os.ENOTDIR
+        assert (try canonical(bytes("${dir.path()}/loop"))) is .Err(e) && e.code == std.os.ELOOP
+        assert (try canonical(long.view_of())) is .Err(e) && e.code == std.os.ENAMETOOLONG
+        assert (try canonical([])) is .Err(e) && e.code == std.os.ENOENT
+        // C would read the path only up to the NUL.
+        assert (try canonical([47, 0, 120])) is .Err(e) && e.code == std.os.EINVAL
     }
 }

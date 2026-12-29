@@ -1,5 +1,6 @@
 /// The C functions that std does not offer, and the error of the daemon's transport. Paths are the
-/// bytes that the system gives, which need not be UTF-8. Linux only.
+/// bytes that the system gives, which need not be UTF-8. `directory.c` holds the two that start with
+/// `mara_`. Linux only.
 namespace mara.daemon
 
 pub shareable extern service C {
@@ -16,6 +17,8 @@ pub shareable extern service C {
     fn connect(fd: i32, address: Address, length: u32) -> i32 fails { std.os.Errno } = "connect"
     fn getxattr(@ptr path: [u8], @ptr name: [u8], value: u64, size: u64) -> i64 = "getxattr"
     fn chmod(@ptr path: [u8], mode: u32) -> i32 fails { std.os.Errno } = "chmod"
+    fn real_path(@ptr path: [u8], mut out: [u8]) -> i64 fails { std.os.Errno } = "mara_real_path"
+    fn working_directory(mut out: [u8]) -> i64 fails { std.os.Errno } = "mara_working_directory"
     fn spawn(mut pid: i32, @ptr path: [u8], actions: u64, attributes: u64, @ptr arguments: [u64], @ptr environment: [u64]) -> i32 = "posix_spawn"
     fn actions_init(actions: u64) -> i32 = "posix_spawn_file_actions_init"
     fn actions_open(actions: u64, fd: i32, @ptr path: [u8], flags: i32, mode: u32) -> i32 = "posix_spawn_file_actions_addopen"

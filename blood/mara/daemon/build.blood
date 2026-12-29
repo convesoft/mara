@@ -13,15 +13,13 @@ pub struct Build {
 /// The build of this process. The size and time are those of the image that runs, even when another
 /// file has since replaced it at its path.
 pub fn Build.current() -> Build needs { std.os.Libc } fails { Fault } {
-    let image = std.os.open_bytes(std.bytes.of_str("/proc/self/exe"), std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32) catch {
-        std.os.Errno { code } => fail os_fault(code)
-    }
-    defer std.os.close_quiet(move image)
-    let st = image.fstat() catch { std.os.Errno { code } => fail os_fault(code) }
+    let executable = executable_path()?
+    // Follows the kernel's link to the image itself, and needs no permission to read it.
+    let st = std.os.stat_bytes(std.bytes.of_str("/proc/self/exe")) catch { std.os.Errno { code } => fail os_fault(code) }
     let time = std.sys.stat_mtime(st)
     Build {
         version: engine.RELEASE
-        executable: executable_path()?
+        executable
         size: std.sys.stat_size(st).to_u64()
         modified: (time.sec, time.nsec)
     }
@@ -29,7 +27,10 @@ pub fn Build.current() -> Build needs { std.os.Libc } fails { Fault } {
 
 /// The path of the image that runs, which the kernel gives without links.
 pub fn executable_path() -> Vec<u8> needs { std.os.Libc } fails { Fault } {
-    let process = std.os.DirFd.open_dir("/proc/self") catch { std.os.Errno { code } => fail os_fault(code) }
+    let process = std.os.DirFd.open_dir("/proc/self") catch {
+        // As Rust says it.
+        std.os.Errno { code } => fail if code == std.os.ENOENT { fault("no /proc/self/exe available. Is /proc mounted?") } else { os_fault(code) }
+    }
     defer std.os.DirFd.close_quiet(move process)
     let path = Vec.filled<u8>(4096, 0u8)
     let length = std.os.readlinkat(process, "exe", mut path.items.slice_mut(0, 4096)) catch {

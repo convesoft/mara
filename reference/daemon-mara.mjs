@@ -558,6 +558,78 @@ export const CASES = {
     return seen;
   },
 
+  "a closed standard stream is no file of a command": async (box) => {
+    const seen = [];
+    for (const closed of ["<&-", ">&-", "2>&-", "<&- >&- 2>&-"]) {
+      const ask = (words) => script(box, `("$1" ${words} ${closed}; echo $?) 2>&1`);
+      const start = await ask("daemon start");
+      if (!(await running(box))) throw new Error(`no start with ${closed}: ${start}`);
+      const { pid } = await status(box);
+      const lock = fs.readFileSync(box.socket(".lock"), "utf8");
+      const streams = [0, 1, 2].map((fd) => fs.readlinkSync(`/proc/${pid}/fd/${fd}`));
+      seen.push([closed, start, Number(lock) === pid, lock.trim() === lock, streams]);
+      for (const words of ["--version", "daemon status", "daemon start", "daemon stop"])
+        seen.push(await ask(words));
+      seen.push(box.names());
+    }
+    return [...seen, box.processes()];
+  },
+
+  "a program that may only be executed runs a daemon": async (box) => {
+    const copy = path.join(box.root, "copy");
+    fs.copyFileSync(box.program, copy);
+    fs.chmodSync(copy, 0o111);
+    box.program = copy;
+    // The system hides such a process, so only the lock names it to `end`.
+    const holder = () => Number(fs.readFileSync(box.socket(".lock"), "utf8"));
+    try {
+      const seen = [await both(box, "status"), await both(box, "start")];
+      seen.push(alive(holder()));
+      await request(box);
+      const { served, sessions } = await status(box);
+      seen.push(served, sessions, await both(box, "stop"), box.names());
+      // A first call starts one too.
+      await request(box);
+      return [...seen, await running(box), await box.daemon("stop")];
+    } finally {
+      const pid = box.names().length ? holder() : 0;
+      if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+    }
+  },
+
+  "a directory is found or refused as the system does it": async (box) => {
+    const at = (name) => path.join(box.project, name);
+    fs.mkdirSync(at("shut/in"), { recursive: true });
+    fs.writeFileSync(at("file"), "");
+    fs.symlinkSync("loop", at("loop"));
+    fs.symlinkSync("..", at("up"));
+    const name = "d".repeat(200);
+    const listen = '"$1" daemon start --http --allow-origin http://a --allow-project';
+    const long = '"$(printf %05000d 0)"';
+    /** What `text` prints with each path, in a namespace whose `/proc` is empty when `bare`. */
+    const ask = (text, bare) => {
+      const all = `exec 2>&1; ${text}`;
+      if (!bare) return script(box, all);
+      const inner = `mount -t tmpfs none /proc && ${all}`;
+      return script(box, `unshare --user --map-root-user --mount sh -c '${inner}' sh "$1"`);
+    };
+    const seen = [];
+    for (const bare of [false, true]) {
+      // With `/proc`, Rust would listen for these two.
+      const found = bare ? [".", "up"] : [];
+      for (const project of [...found, "file", "file/x", "missing", "loop", long])
+        seen.push(await ask(`${listen} ${project}; echo $?`, bare));
+      seen.push(await ask(`mkdir gone; cd gone; rmdir ../gone; ${listen} .; echo $?`, bare));
+      // Longer than PATH_MAX, so each step in and out names one directory.
+      const deep = `n=0; while [ $n -lt 25 ]; do mkdir ${name} && cd -P ${name} || exit 1; n=$((n+1)); done`;
+      const back = `while [ $n -gt 0 ]; do cd -P .. && rmdir ${name} || exit 1; n=$((n-1)); done`;
+      const asks = `${listen} .; echo $?; "$1" daemon start; echo $?; "$1" daemon status; echo $?; "$1" daemon stop; echo $?`;
+      seen.push(await ask(`${deep}; ${asks}; ${back}`, bare));
+      seen.push(await ask(`cd shut/in; chmod 0 ..; ${asks}; chmod 700 ..`, bare));
+    }
+    return [...seen, box.processes()];
+  },
+
   "each copy of a program has its own daemon": async (box) => {
     const copy = path.join(box.root, "copy");
     fs.copyFileSync(box.program, copy);

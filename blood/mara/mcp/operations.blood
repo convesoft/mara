@@ -50,7 +50,7 @@ pub fn guide(input: [u8]) -> Vec<u8> {
 
 /// The operations of this build. An operation that reads files or starts processes does so in `run`,
 /// and passes the bytes to its steps.
-pub layer Live: Operations needs { mara.Steps, mara.Memory, std.os.Libc } {
+pub layer Live: Operations needs { mara.Steps, mara.Memory, mara.daemon.C, std.os.Libc } {
     fn run(settings: Settings, call: Call) -> Outcome {
         Outcome.of_step(mara.Steps.step(mara.CALL, call_input(call, settings.project.is_none())))
     }
@@ -59,7 +59,8 @@ pub layer Live: Operations needs { mara.Steps, mara.Memory, std.os.Libc } {
     // @mara implements REQ-AGENT-GUIDE
     fn instructions(settings: Settings) -> Guide {
         let project: Option<Vec<u8>> = match settings.project { .Some(path) => .Some(std.bytes.of_str(path)), .None => .None }
-        let .Some((found, _)) = mara.select_project(std.bytes.of_str("."), project) else { return .Ready { text: .None } }
+        let .Ok(start) = try mara.working_directory() else { return .Ready { text: .None } }
+        let .Some((found, _)) = mara.select_project(start, project) else { return .Ready { text: .None } }
         let .Some(bytes) = mara.step_bytes(mara.Steps.step(mara.GUIDE, guide_input(found, settings.project.is_some()))) else {
             return .Stopped { reason: mara.step_failure() }
         }

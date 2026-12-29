@@ -42,3 +42,10 @@ Use ADR-PORT-CALLS. Verify the supervisor retains cleanup records when a request
 - What the daemon starts has the default action for SIGPIPE, as in Rust. Without the reset, its test fails.
 
 Ruled out: `client_tests.blood` among the host tests. Blood takes `Env.Fixed` for a use of the host, so the one test that provides it stands in `runtime_tests.blood`.
+
+## Independent of `/proc`, the caller's streams and read permission
+
+- The working directory and canonical paths come from `getcwd` and `realpath` of libc, as in Rust. Errors for a removed, blocked or overlong directory and for a missing `/proc` are those of Rust.
+- A start without standard input no longer overwrites the lock's descriptor: the program opens `/dev/null` first.
+- The build is read with `stat` of `/proc/self/exe`, so a program of mode 0111 serves too.
+- `dev verify daemon` has 3 new cases for both builds, 96 checks in all. All 3 fail on the program before.

@@ -2,46 +2,48 @@
 /// project.
 namespace mara
 
-/// `O_PATH` of Linux: names a file without opening it, so it needs no permission to read it.
-priv const O_PATH: i32 = 0o10000000
-
 priv const TYPE: u32 = 0xf000u32
 priv const DIRECTORY: u32 = 0x4000u32
 
 priv fn is_directory(st: std.sys.CStat) -> bool { std.sys.stat_mode(st).to_u32() & TYPE == DIRECTORY }
 
-/// The absolute path of `path` without links, `.` and `..`, and whether it is a directory. It must exist.
-pub fn canonical(path: [u8]) -> (Vec<u8>, bool) needs { std.os.Libc } fails { std.os.Errno } {
-    let file = std.os.open_bytes(path, O_PATH | std.os.O_CLOEXEC, 0u32)?
-    defer std.os.close_quiet(move file)
-    let st = file.fstat()?
-    let open = std.os.DirFd.open_dir("/proc/self/fd")?
-    defer std.os.DirFd.close_quiet(move open)
-    let name = Vec.filled<u8>(4096, 0u8)
-    let length = std.os.readlinkat(open, "${file.borrow().raw_fd()}", mut name.items.slice_mut(0, 4096))?
-    let found = name.slice(0, length)
-    // The kernel gives a removed file a name that is not its own.
-    let named = std.os.lstat_bytes(found)?
-    if std.sys.stat_ino(named) != std.sys.stat_ino(st) || std.sys.stat_dev(named) != std.sys.stat_dev(st) {
-        fail std.os.Errno { code: std.os.ENOENT }
+/// Whether `path`, or what it links to, is a directory.
+pub fn names_directory(path: [u8]) -> bool needs { std.os.Libc } {
+    match (try std.os.stat_bytes(path)) { .Ok(st) => is_directory(st), .Err(_) => false }
+}
+
+/// The canonical path of `named`, which ends in a NUL, or else the working directory.
+priv fn path_from(named: Option<Vec<u8>>) -> Vec<u8> needs { mara.daemon.C } fails { std.os.Errno } {
+    // `PATH_MAX`, which both can exceed.
+    let room: u64 = 4096
+    loop {
+        let out = Vec.filled<u8>(room, 0u8)
+        let length = match named {
+            .Some(path) => mara.daemon.C.real_path(path, mut out.items.slice_mut(0, room))?
+            .None => mara.daemon.C.working_directory(mut out.items.slice_mut(0, room))?
+        }
+        if length.to_u64() <= room { return out.slice(0, length.to_u64()) }
+        room = length.to_u64()
     }
-    (found, is_directory(st))
+}
+
+/// The absolute path of `path` without links, `.` and `..`. It must exist.
+pub fn canonical(path: [u8]) -> Vec<u8> needs { mara.daemon.C } fails { std.os.Errno } {
+    if std.bytes.find_byte(path, 0, path.len, 0) < path.len { fail std.os.Errno { code: std.os.EINVAL } }
+    path_from(.Some(mara.daemon.ended(path)))?
 }
 
 /// The working directory of this process.
-pub fn working_directory() -> Vec<u8> needs { std.os.Libc } fails { std.os.Errno } {
-    let (path, _) = canonical(std.bytes.of_str("."))?
-    path
-}
+pub fn working_directory() -> Vec<u8> needs { mara.daemon.C } fails { std.os.Errno } { path_from(.None)? }
 
 /// What a request selects, with its canonical path: the directory `project`, resolved in `cwd`, or else
 /// the nearest of `cwd` and the directories above it that is a root, else `cwd`. `.None` when Mara
 /// cannot tell, as at a `.mara` that is a link.
 // @mara implements REQ-ONE-PROJECT-PER-OPERATION
-pub fn select_project(cwd: [u8], project: Option<Vec<u8>>) -> Option<(Found, Vec<u8>)> needs { std.os.Libc } {
-    let (start, _) = (try canonical(cwd)).ok()?
+pub fn select_project(cwd: [u8], project: Option<Vec<u8>>) -> Option<(Found, Vec<u8>)> needs { mara.daemon.C, std.os.Libc } {
+    let start = (try canonical(cwd)).ok()?
     if project is .Some(path) {
-        let (named, _) = (try canonical(mara.daemon.resolved(start, path))).ok()?
+        let named = (try canonical(mara.daemon.resolved(start, path))).ok()?
         return .Some(((try recognize(named)).ok()?, named))
     }
     let end = start.len()
@@ -58,7 +60,7 @@ pub fn select_project(cwd: [u8], project: Option<Vec<u8>>) -> Option<(Found, Vec
 
 /// The canonical root of the project that a request selects. `.None` when it selects none, for any
 /// reason, which the operation itself reports. A project of Mara 0.3.0 is none.
-pub fn find_root(cwd: [u8], project: Option<Vec<u8>>) -> Option<Vec<u8>> needs { std.os.Libc } {
+pub fn find_root(cwd: [u8], project: Option<Vec<u8>>) -> Option<Vec<u8>> needs { mara.daemon.C, std.os.Libc } {
     let (found, root) = select_project(cwd, project)?
     if found == .Project { .Some(root) } else { .None }
 }

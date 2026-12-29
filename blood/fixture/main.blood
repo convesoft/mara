@@ -75,7 +75,7 @@ priv fn command(all: Vec<str>) -> (str, i32)
     let operation = mara.daemon.Operation {
         words: [words[0].clone()], arguments: [words[1].clone()], options: [], supplied: []
         project: match project { .Some(path) => .Some(std.bytes.of_str(path)), .None => .None }
-        cwd: working_directory()?, caller: mara.daemon.Caller.unchanged() ?? mara.daemon.Caller.current(), json: false
+        cwd: mara.working_directory() catch { std.os.Errno { code } => fail mara.daemon.os_fault(code) }, caller: mara.daemon.Caller.unchanged() ?? mara.daemon.Caller.current(), json: false
     }
     let starting: Option<mara.daemon.Starting> = .None
     if !mara.daemon.direct_mode(direct) {
@@ -98,14 +98,4 @@ priv fn command(all: Vec<str>) -> (str, i32)
         .Done(reply) => ("direct: ${reply.text}$reaped", reply.status.to_i32())
         .Lost => fail mara.daemon.fault("trapped")
     }
-}
-
-priv fn working_directory() -> Vec<u8> needs { std.os.Libc } fails { mara.daemon.Fault } {
-    let process = std.os.DirFd.open_dir("/proc/self") catch { std.os.Errno { code } => fail mara.daemon.os_fault(code) }
-    defer std.os.DirFd.close_quiet(move process)
-    let path = Vec.filled<u8>(4096, 0u8)
-    let length = std.os.readlinkat(process, "cwd", mut path.items.slice_mut(0, 4096)) catch {
-        std.os.Errno { code } => fail mara.daemon.os_fault(code)
-    }
-    path.slice(0, length)
 }
