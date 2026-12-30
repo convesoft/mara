@@ -240,14 +240,39 @@ function pins() {
       add("Q", "wrong", tests[2], query.subarray(0, -1));
       add("Q", "malformed", tests[2].slice(0, -1), query);
     }
-    superseded.push(...replaced.map((each) => ({ language, pin: each })));
+    superseded.push(
+      ...replaced.map((each) => ({
+        language,
+        module,
+        hasReleasedTags: fs.existsSync(released),
+        pin: each,
+      })),
+    );
   }
-  // A replaced pin names a test query of an earlier commit.
-  for (const { language, pin } of superseded) {
-    const file = `queries/${language}/tests.scm`;
-    const commits = git("log", "--format=%H", "--", file).toString().trim().split("\n");
-    for (const commit of commits)
-      all.push({ ...record("Q", pin, git("show", `${commit}:${file}`)), pin });
+  // A replaced pin names either a test query or a grammar module of an earlier commit.
+  for (const { language, module, hasReleasedTags, pin } of superseded) {
+    const queryFile = `queries/${language}/tests.scm`;
+    const queryCommits = git("log", "--format=%H", "--", queryFile).toString().trim().split("\n");
+    for (const commit of queryCommits.filter(Boolean))
+      all.push({ ...record("Q", pin, git("show", `${commit}:${queryFile}`)), pin });
+    const wasmFile = `crates/mara/tests/fixtures/grammars/${language}/${module}`;
+    const tagsFile = hasReleasedTags
+      ? `crates/mara/tests/fixtures/grammars/${language}/tags.scm`
+      : `queries/${language}/tags.scm`;
+    const grammarCommits = git("log", "--format=%H", "--", wasmFile, tagsFile)
+      .toString()
+      .trim()
+      .split("\n");
+    for (const commit of grammarCommits.filter(Boolean))
+      all.push({
+        ...record(
+          "P",
+          pin,
+          git("show", `${commit}:${wasmFile}`),
+          git("show", `${commit}:${tagsFile}`),
+        ),
+        pin,
+      });
   }
   return all;
 }

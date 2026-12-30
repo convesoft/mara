@@ -1,5 +1,5 @@
 /// `\p{Grapheme_Cluster_Break=X}`, `\p{Sentence_Break=X}` and `\p{Word_Break=X}`, which
-/// regex-syntax 0.8.11 knows and `pkg/regex` 0.0.25 does not. The matcher takes all other
+/// regex-syntax 0.8.11 knows and `pkg/regex` 0.0.28 does not. The matcher takes all other
 /// properties from `pkg/regex`.
 // @mara implements ADR-PORT-PREDICATES
 namespace predicates

@@ -2,7 +2,7 @@
 //! `tests/fixtures/results`, with the sources of their tests, and what the cases need that
 //! `main.rs` checks for every runner. The reports are of nextest 0.9.152, Vitest, pytest 9.2.0,
 //! Go 1.27.5, Bats, pg_prove, LSpec 3, the Salesforce CLI 2.162.7 and
-//! Blood 0.0.24.
+//! Blood 0.0.24–0.0.28.
 
 use std::fs;
 use std::path::Path;
@@ -1486,12 +1486,43 @@ fn malformed_blood() -> Malformed {
             fixture("blood-duplicate.json"),
             &["Blood refused the run", "duplicate_definition: `dup.one`"],
         ),
+        // Blood 0.0.28 reports a run with no matching test as a refusal, with no choices or
+        // exclusions.
+        (
+            json!({
+                "source": "Default", "search_seconds": 0, "listing": false,
+                "choices": [], "exclusions": [],
+                "refusals": [{"name": "does_not_exist", "why": "no matching tests"}],
+                "picked": 0, "executed": 0, "cached": 0, "passed": 0, "failed": 0,
+                "skipped": 0, "refused": 1,
+            })
+            .to_string(),
+            &["Blood refused the run", "no matching tests"],
+        ),
     ];
     Malformed {
         whole,
         rows: blood_rows(),
         broken,
     }
+}
+
+/// Blood 0.0.28 adds `path` to each choice of its report. A report with it gives the same rows as
+/// one without, as Blood 0.0.25 writes.
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_0_0_28_choice_with_a_path_has_the_rows_of_one_without() {
+    let runner = runner("blood");
+    let dir = Dir::with(runner);
+    let args = runner.command(runner.reports, runner.value());
+    let rows = dir.rows(&args);
+    assert_eq!(rows, json!(blood_rows()));
+    let mut report: Value = serde_json::from_str(&fixture("blood.json")).unwrap();
+    for choice in report["choices"].as_array_mut().unwrap() {
+        choice["path"] = json!(STORE);
+    }
+    dir.write("blood.json", report.to_string());
+    assert_eq!(dir.rows(&args), rows);
 }
 
 /// Sources whose tests Mara cannot know.

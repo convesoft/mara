@@ -194,6 +194,17 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
     const identity = identityOf(project.blood(store, "test", "--list"));
     const cold = project.blood(store, "test");
     assert.deepEqual(reportProblems(cold, identity), []);
+    const withoutCone = structuredClone(cold);
+    withoutCone.choices[0].cone = "";
+    assert.match(reportProblems(withoutCone, identity).join("\n"), /stale report: .* has no cone/);
+    const withOldCone = {
+      ...identity,
+      cones: { ...identity.cones, [cold.choices[0].name]: "0".repeat(64) },
+    };
+    assert.match(
+      reportProblems(cold, withOldCone).join("\n"),
+      /stale report: .* reached other source/,
+    );
     const warm = project.blood(store, "test");
     assert.equal(warm.cached, 2);
     assert.match(reportProblems(warm, identity).join("\n"), /cached verdict: engine\.returns two/);
@@ -224,11 +235,12 @@ describe.skipIf(!isInstalled)("blood-evidence", { concurrent: true }, () => {
     assert.equal((await passing.evidence("tests")).status, 0);
     assert.equal(passing.json("run.json").label, label);
 
-    // Blood gives the passes of the first checkout for the failing source of the second.
+    // Blood 0.0.26+ refuses a store belonging to another checkout; the evidence runner ignores an
+    // inherited BLOOD_DB so each run still gets its own store and rejects a diverting wrapper.
     const project = new Project(t, failing);
-    const misread = project.blood(store, "test");
-    assert.equal(misread.passed, 2);
-    assert.equal(misread.failed, 0);
+    const foreign = project.blood(store, "test");
+    assert.equal(foreign.ok, false);
+    assert.match(foreign.error, /belongs to workspace/);
     project.environment.BLOOD_DB = store;
     const failed = await project.evidence("tests");
     assert.equal(failed.status, 1);

@@ -103,7 +103,7 @@ test "every value has ordered, separate ranges of scalars" {
     assert count == 4935
 }
 
-// `v` is left out: gcb_kind of 0.0.25 lacks U+16D63 and U+16D67 to U+16D6A, which Unicode 16.0.0
+// `v` is left out: gcb_kind of 0.0.28 lacks U+16D63 and U+16D67 to U+16D6A, which Unicode 16.0.0
 // and the crate have.
 // @mara verifies ADR-PORT-PREDICATES
 test "the grapheme values but `v` are those that pkg/regex uses for its own \\X" {
