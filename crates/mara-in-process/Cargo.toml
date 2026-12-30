@@ -20,4 +20,4 @@ tempfile = "3.27"
 libc = "0.2.191"
 
 [dependencies]
-workspace-hack = { version = "0.4.1-rc.5", path = "../workspace-hack" }
+workspace-hack = { version = "0.4.1-rc.6", path = "../workspace-hack" }

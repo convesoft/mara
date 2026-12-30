@@ -28,4 +28,4 @@ mara-engine = { path = "../mara-engine" }
 serde_json = "1.0.154"
 
 [dependencies]
-workspace-hack = { version = "0.4.1-rc.5", path = "../workspace-hack" }
+workspace-hack = { version = "0.4.1-rc.6", path = "../workspace-hack" }
