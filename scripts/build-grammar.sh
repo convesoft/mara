@@ -22,9 +22,9 @@ case $language in
         module=tree-sitter-lean-lazy.wasm
         ;;
     blood)
-        # The tag v0.0.24. The repository does not hold the generated parser.
+        # The tag v0.0.28. The repository does not hold the generated parser.
         source=https://github.com/anomalyco/blood
-        commit=41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
+        commit=c3b7430d145ebedb7248e0b92a86780d14c8c211
         directory=editors/tree-sitter
         module=tree-sitter-blood.wasm
         ;;
