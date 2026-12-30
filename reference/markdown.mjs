@@ -13,8 +13,8 @@
 // documents. It prints one JSON array with a row {id, expected, actual} for each check and exits as
 // `dev verify cli` does.
 //
-// Needs Blood, Clang, `wasm-ld`, Cargo and the Git history back to that release. Takes 60 s for 48
-// checks: 214,882 documents, 200,000 of them generated, 16 planted faults and 6 that only cost time. Rows in
+// Needs Blood, Clang, `wasm-ld`, Cargo and the Git history back to that release. Takes 60 s for 52
+// checks: 214,882 documents, 200,000 of them generated, 16 planted faults and 8 that only cost time. Rows in
 // `target/verify/markdown.json`.
 //
 // @mara verifies ADR-PORT-SPANS
@@ -186,6 +186,21 @@ const SLOW_FAULTS = [
     "cmark/scan",
     "if b[i] == '`' { return 0 }\n            i += 1\n        }",
     "i += 1\n        }\n        for j in at + n..i { if b[j] == '`' { return 0 } }",
+  ],
+  // Copies, each of which is a single step.
+  [
+    "a fence copies no text",
+    "cmark.cmark_each_lone_cr_fences_bytes",
+    "cmark/scan",
+    "    if b[at] == '`' {\n        let i = at + n\n",
+    "    if b[at] == '`' {\n        let copy = b.to_vec()\n        let i = std.num.min(at + n, copy.len())\n",
+  ],
+  [
+    "a note copies no text",
+    "engine.document.document_parse_nested_notes_bytes",
+    "engine/document/document",
+    "    r.blank.start()\n}",
+    "    let copy = text.clone()\n    std.num.min(r.blank.start(), copy.len())\n}",
   ],
 ];
 

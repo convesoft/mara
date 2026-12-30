@@ -1,0 +1,508 @@
+/// The declarations and tests of a file at the grammar level, and what owns each of its lines, as
+/// `crates/mara-engine/src/code/outline.rs`.
+///
+/// The answers are those of Rust also where the ranges overlap in ways that no parse tree has. The work
+/// stays near the size of the file and of the answer there too: each search for blank space or for an
+/// enclosing declaration takes logarithmic time, where Rust can walk over the same ones again.
+namespace engine.code
+
+/// The declarations of a file, and what tells the owner of each line.
+@derive(Eq)
+pub struct Outline {
+    /// By start, the outer one first where two start together.
+    pub declarations: Vec<Declaration>
+    /// By start, each once.
+    pub tests: Vec<Test>
+    /// By start, each once.
+    pub modules: Vec<TestModule>
+    /// The comment and attribute nodes, by start.
+    priv runs: Vec<Run>
+    /// For each line, the offset of its first byte that is no space or tab, else of its end.
+    priv first_text: Vec<u64>
+    /// The declarations around each one.
+    priv around: Ancestry
+}
+
+@derive(Eq)
+pub struct Declaration {
+    pub name: str
+    /// From 1.
+    pub first_line: u64
+    pub last_line: u64
+    priv range: Range
+    /// Where its parent node starts.
+    priv parent_start: Option<u64>
+}
+
+/// A test of a file.
+@derive(Eq)
+pub struct Test {
+    pub name: str
+    /// The names of the namespaces that contain it, the outer one first, joined with `::`.
+    pub suite: str
+    /// Whether its cases can have other names, as those of a table do.
+    pub derived: bool
+    /// From 1.
+    pub first_line: u64
+    pub last_line: u64
+    /// 1 for the first test that starts on this line with this suite and name, then one more for each
+    /// later one.
+    pub occurrence: u64
+}
+
+/// A module that a file declares outside every other, with the file it names.
+@derive(Eq)
+pub struct TestModule {
+    pub name: str
+    pub file: str
+    /// From 1.
+    pub line: u64
+}
+
+/// The bytes from `start` up to but not including `end`, within the contents.
+@derive(Copy, Eq, Ord)
+priv struct Range { start: u64, end: u64 }
+
+priv fn Range.is_empty(range: Range) -> bool { range.start >= range.end }
+
+/// `span` within contents of `count` bytes.
+priv fn cut(span: engine.Span, count: u64) -> Range {
+    Range { start: std.num.min(span.start(), count), end: std.num.min(span.end(), count) }
+}
+
+/// By start, and the outer one first where two start together.
+priv fn outer_first(a: Range, b: Range) -> Ordering {
+    if a.start == b.start { b.end.cmp(a.end) } else { a.start.cmp(b.start) }
+}
+
+/// Those of `spans` that are not empty within contents of `count` bytes, by start, else as given.
+priv fn ranges_of(spans: [engine.Span], count: u64) -> Vec<Range> {
+    let ranges = [cut(span, count) for span in spans]
+    ranges.retain({ range => !range.is_empty() })
+    ranges.sort_by({ a, b => a.start.cmp(b.start) })
+    ranges
+}
+
+/// A comment or attribute node with its owner.
+@derive(Copy, Eq)
+priv struct Run { range: Range, owner: Owner }
+
+/// Items numbered from 1 in a tree, each added after its parent. 0 is the root.
+@derive(Eq)
+priv struct Ancestry { nodes: Vec<Ancestor> }
+
+@derive(Copy, Eq)
+priv struct Ancestor {
+    parent: u64
+    /// An ancestor further up, so placed that a search takes logarithmic time.
+    jump: u64
+    depth: u64
+}
+
+priv fn Ancestry.new() -> Ancestry { Ancestry { nodes: [Ancestor { parent: 0, jump: 0, depth: 0 }] } }
+
+/// Adds the next item below `parent`.
+priv fn Ancestry.add(mut tree: Ancestry, parent: u64) {
+    let above = tree.nodes[parent]
+    let far = tree.nodes[above.jump]
+    // Two jumps of one length in a row become one of both.
+    let even = above.depth - far.depth == far.depth - tree.nodes[far.jump].depth
+    tree.nodes.push(Ancestor { parent, jump: if even { far.jump } else { parent }, depth: above.depth + 1 })
+}
+
+/// The nearest of `item` and the items around it for which `holds`, given their index from 0, else the
+/// root. What holds for an item must hold for all those around it.
+priv fn Ancestry.nearest(tree: Ancestry, item: u64, holds: (u64) -> bool) -> u64 {
+    let at = item
+    while at > 0 && !holds(at - 1) {
+        let node = tree.nodes[at]
+        at = if node.jump == 0 || holds(node.jump - 1) { node.parent } else { node.jump }
+    }
+    at
+}
+
+/// The blank space of a file: its bytes, and each run of more than one blank byte, by start.
+priv struct Blanks { runs: Vec<Range> }
+
+/// Whether `b` is a space, tab, line feed, form feed or carriage return.
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\x0c' || b == '\r' }
+
+priv fn Blanks.new(contents: [u8]) -> Blanks {
+    let runs: Vec<Range> = []
+    let start: u64 = 0
+    for at in 0..contents.len() {
+        if !is_blank(contents[at]) {
+            if at > start + 1 { runs.push(Range { start, end: at }) }
+            start = at + 1
+        }
+    }
+    if contents.len() > start + 1 { runs.push(Range { start, end: contents.len() }) }
+    Blanks { runs }
+}
+
+/// The blank space that holds the blank byte at `at`.
+priv fn Blanks.around(blanks: Blanks, at: u64) -> Range {
+    let after = blanks.runs.view_of().partition_point({ run => run.start <= at })
+    if after > 0 && blanks.runs[after - 1].end > at { return blanks.runs[after - 1] }
+    Range { start: at, end: at + 1 }
+}
+
+/// Where the text at or after `at` starts, else the end of the file.
+priv fn Blanks.text_after(blanks: Blanks, contents: [u8], at: u64) -> u64 {
+    if at < contents.len() && is_blank(contents[at]) { blanks.around(at).end } else { at }
+}
+
+/// Where the text before `at` ends, else the start of the file.
+priv fn Blanks.text_before(blanks: Blanks, contents: [u8], at: u64) -> u64 {
+    if at > 0 && is_blank(contents[at - 1]) { blanks.around(at - 1).start } else { at }
+}
+
+/// Ranges that hide what starts in them, asked in ascending order.
+priv struct Cover { ranges: Vec<Range>, next: u64, inside: u64 }
+
+priv fn Cover.new(move ranges: Vec<Range>) -> Cover { Cover { ranges, next: 0, inside: 0 } }
+
+/// Whether no range contains the offset `start`.
+priv fn Cover.is_outside(mut cover: Cover, start: u64) -> bool {
+    while cover.next < cover.ranges.len() && cover.ranges[cover.next].start <= start {
+        cover.inside = std.num.max(cover.inside, cover.ranges[cover.next].end)
+        cover.next += 1
+    }
+    cover.inside <= start
+}
+
+/// The comments of a file, by start, to find where a declaration ends without those that follow it.
+priv struct Trailing {
+    comments: Vec<Comment>
+    /// Around each comment the nearest one before it that is indented deeper.
+    deeper: Ancestry
+}
+
+@derive(Copy)
+priv struct Comment {
+    start: u64
+    /// Its column when it is the first text of its line, else the largest number.
+    column: u64
+    /// Where the text before it ends, and where that after it starts.
+    before: u64
+    after: u64
+    /// The first of the comments up to this one with nothing but blank space between them.
+    first: u64
+}
+
+/// Where the declaration at `range`, which starts in `column`, ends without the comments at its end that
+/// are indented no deeper than it. In a language that nests by indentation, a grammar can put the comment
+/// above the next declaration, or one at the end of the file, inside the declaration before it.
+priv fn Trailing.own_end(trailing: Trailing, range: Range, column: u64) -> u64 {
+    let comments = trailing.comments.view_of()
+    let inside = comments.partition_point({ comment => comment.start < range.end })
+    if inside == 0 || comments[inside - 1].after < range.end { return range.end }
+    let first = std.num.max(comments[inside - 1].first, comments.partition_point({ comment => comment.start <= range.start }))
+    first = std.num.max(first, trailing.deeper.nearest(inside, { index => comments[index].column > column }))
+    if first >= inside { return range.end }
+    std.num.max(comments[first].before, range.start)
+}
+
+/// A file's lines and blank space.
+priv struct Page { count: u64, starts: Vec<u64>, first_text: Vec<u64>, blanks: Blanks }
+
+priv fn Page.line(page: Page, at: u64) -> u64 { line_at(page.starts, at) }
+
+priv fn Page.column(page: Page, at: u64) -> u64 { at - page.starts[page.line(at) - 1] }
+
+/// The last line of what covers `range`, without the blank space at its end.
+priv fn Page.last_line(page: Page, range: Range) -> u64 {
+    page.line(if range.end > range.start { range.end - 1 } else { range.start })
+}
+
+/// For each line, the offset of its first byte that is no space or tab, else of its end.
+priv fn first_texts(contents: [u8], starts: [u64]) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for start in starts {
+        let at = start
+        while at < contents.len() && is_gap(contents[at]) { at += 1 }
+        found.push(at)
+    }
+    found
+}
+
+priv fn Trailing.new(contents: [u8], page: Page, spans: [engine.Span]) -> Trailing {
+    let comments: Vec<Comment> = []
+    let deeper = Ancestry.new()
+    for range in ranges_of(spans, page.count) {
+        let leads = page.first_text[page.line(range.start) - 1] == range.start
+        let column = if leads { page.column(range.start) } else { std.u64.MAX }
+        let before = page.blanks.text_before(contents, range.start)
+        let index = comments.len()
+        let joined = index > 0 && comments[index - 1].after >= before
+        let first = if joined { comments[index - 1].first } else { index }
+        deeper.add(deeper.nearest(index, { other => comments[other].column > column }))
+        comments.push(Comment { start: range.start, column, before, after: page.blanks.text_after(contents, range.end), first })
+    }
+    Trailing { comments, deeper }
+}
+
+/// The comment and attribute nodes by start, each once, and for each where the text after it goes on: the
+/// first byte that is no blank space and in no comment or attribute.
+priv struct Runs { runs: Vec<Run>, next: Vec<u64> }
+
+priv fn Runs.new(contents: [u8], page: Page, syntax: Syntax) -> Runs {
+    let ranges = ranges_of(syntax.comments, page.count)
+    for range in ranges_of(syntax.attributes, page.count) { ranges.push(range) }
+    ranges.sort_by({ a, b => outer_first(a, b) })
+    ranges.dedup()
+    let runs = [Run { range, owner: Owner.File } for range in ranges]
+    let next = Vec.filled(runs.len(), 0u64)
+    // From the last one back, so that each uses the answer of the one that follows it.
+    for back in 1..=runs.len() {
+        let index = runs.len() - back
+        let at = page.blanks.text_after(contents, runs[index].range.end)
+        let following = run_from(runs, at)
+        next[index] = if following < runs.len() && runs[following].range.start == at { next[following] } else { at }
+    }
+    Runs { runs, next }
+}
+
+/// The index of the first of `runs` that starts at or after `at`.
+priv fn run_from(runs: [Run], at: u64) -> u64 { runs.partition_point({ run => run.range.start < at }) }
+
+/// Where the text goes on after the attributes or comments that start at `start`, if any do.
+priv fn Runs.after(all: Runs, start: u64) -> Option<u64> {
+    let index = run_from(all.runs, start)
+    if index < all.runs.len() && all.runs[index].range.start == start { .Some(all.next[index]) } else { .None }
+}
+
+/// Which matches of `syntax` count as tests and as declarations.
+priv struct Tests {
+    /// The indices of the tests that count, by start.
+    counted: Vec<u64>
+    /// A test that starts with its attributes, as a decorated function in Python, is one declaration with
+    /// the function below them: by where that starts, the end of the test.
+    whole: std.BTreeMap<u64, u64>
+    /// Functions that are no tests. Only the declaration below their attributes counts.
+    excluded: std.BTreeSet<Range>
+}
+
+priv fn Tests.new(syntax: Syntax, count: u64, runs: Runs) -> Tests {
+    let order = [index for index in 0..syntax.tests.len()]
+    order.sort_by({ a, b => cut(syntax.tests[a].node.span, count).start.cmp(cut(syntax.tests[b].node.span, count).start) })
+    let hiding = [cut(span, count) for span in syntax.excluded]
+    hiding.sort_by({ a, b => a.start.cmp(b.start) })
+    let cover = Cover.new(hiding)
+    let tests = Tests { counted: [], whole: std.BTreeMap.new(), excluded: std.BTreeSet.new() }
+    for index in order {
+        let range = cut(syntax.tests[index].node.span, count)
+        let below = runs.after(range.start)
+        if cover.is_outside(range.start) {
+            tests.counted.push(index)
+            if below is .Some(at) { tests.whole.insert(at, range.end) }
+        } else if below is .Some(_) { let _ = tests.excluded.insert(range) }
+    }
+    let counted = std.mem.take(mut tests.counted)
+    counted.retain({ index => !tests.is_below_attributes(cut(syntax.tests[index].node.span, count)) })
+    tests.counted = counted
+    tests
+}
+
+/// Whether `range` is the function below the attributes of a test.
+priv fn Tests.is_below_attributes(tests: Tests, range: Range) -> bool {
+    if tests.whole.get_view(range.start) is .Some(end) { end == range.end } else { false }
+}
+
+// @mara implements REQ-CODE-MARKER-LINKS
+/// The outline of `contents`, whose lines start at `starts`, from what a grammar found in it.
+priv fn outline_of(contents: [u8], starts: Vec<u64>, syntax: Syntax) -> Outline {
+    let count = contents.len()
+    let page = Page { count, starts: starts.clone(), first_text: first_texts(contents, starts), blanks: Blanks.new(contents) }
+    let runs = Runs.new(contents, page, syntax)
+    let counted = Tests.new(syntax, count, runs)
+    let trailing = Trailing.new(contents, page, syntax.comments)
+
+    let found: Vec<Match> = []
+    for index in 0..syntax.declarations.len() {
+        let range = cut(syntax.declarations[index].span, count)
+        if range.is_empty() || counted.is_below_attributes(range) || counted.excluded.contains(range) { continue }
+        found.push(Match { range, index })
+    }
+    found.sort_by({ a, b => outer_first(a.range, b.range) })
+    found.dedup_by({ a, b => a.range == b.range })
+
+    // Each declaration's parent and end, by a sweep over the nesting of their ranges. A declaration ends
+    // where its parent does at the latest.
+    let declarations: Vec<Declaration> = []
+    let around = Ancestry.new()
+    // The declarations that start with their attributes, as an annotated Apex method does, by where the
+    // text after those starts.
+    let attributed: std.BTreeMap<u64, u64> = std.BTreeMap.new()
+    let open: Vec<u64> = []
+    for each in found {
+        let range = each.range
+        while open.len() > 0 && declarations[open[open.len() - 1]].range.end <= range.start { open.truncate(open.len() - 1) }
+        let index = declarations.len()
+        let parent: u64 = 0
+        if open.len() > 0 {
+            parent = open[open.len() - 1] + 1
+            range.end = std.num.min(range.end, declarations[parent - 1].range.end)
+        }
+        range.end = std.num.max(page.blanks.text_before(contents, range.end), range.start)
+        range.end = trailing.own_end(range, page.column(range.start))
+        if runs.after(range.start) is .Some(below) {
+            // The outermost of those that start there, as where no attributes come first.
+            if below >= range.start && below < range.end && !attributed.contains(below) { attributed.insert(below, index) }
+        }
+        let declared = syntax.declarations[each.index]
+        declarations.push(Declaration {
+            name: declared.name.clone()
+            first_line: page.line(range.start)
+            last_line: page.last_line(range)
+            range
+            parent_start: declared.parent_start
+        })
+        around.add(parent)
+        open.push(index)
+    }
+
+    let tests = tests_of(syntax, counted.counted, contents, page)
+    let modules = modules_of(syntax, page)
+    let outline = Outline { declarations, tests, modules, runs: runs.runs.clone(), first_text: page.first_text.clone(), around }
+    for index in 0..runs.runs.len() {
+        let start = runs.runs[index].range.start
+        let line = page.line(start)
+        // A run that covers the line's first text starts earlier, so its owner is known.
+        let owner = if outline.first_text[line - 1] != start { outline.owner(line) } else {
+            let next = runs.next[index]
+            if outline.preceded(next, page.line(next)) is .Some(before) { before }
+                else if attributed.get_cloned(next) is .Some(held) { Owner.Declaration(held) }
+                else { outline.containing(start) }
+        }
+        outline.runs[index].owner = owner
+    }
+    outline
+}
+
+/// An entry of a list of `Syntax` with its range.
+@derive(Copy)
+priv struct Match { range: Range, index: u64 }
+
+/// A test or a namespace with its range.
+@derive(Copy)
+priv struct Node { range: Range, is_test: bool, index: u64 }
+
+priv fn Node.name(node: Node, syntax: Syntax) -> view str from { syntax } {
+    if node.is_test { syntax.tests[node.index].node.name } else { syntax.namespaces[node.index].name }
+}
+
+priv fn Node.is_derived(node: Node, syntax: Syntax) -> bool { node.is_test && syntax.tests[node.index].derived }
+
+/// What tells the tests that start on one line apart.
+@derive(Eq, Ord)
+priv struct TestName { suite: str, name: str }
+
+// @mara implements REQ-TEST-DECLARATIONS
+/// The tests at the indices `counted` by start, each with the namespaces around it, by a sweep over the
+/// nesting of their ranges.
+priv fn tests_of(syntax: Syntax, counted: [u64], contents: [u8], page: Page) -> Vec<Test> {
+    let found = [Node { range: cut(syntax.tests[index].node.span, page.count), is_test: true, index } for index in counted]
+    for index in 0..syntax.namespaces.len() {
+        found.push(Node { range: cut(syntax.namespaces[index].span, page.count), is_test: false, index })
+    }
+    found.retain({ node => !node.range.is_empty() })
+    // A namespace first, and of the matches of one test one that is derived.
+    found.sort_by({ a, b =>
+        let order = outer_first(a.range, b.range)
+        if !(order is .Equal) { return order }
+        if a.is_test != b.is_test { return if a.is_test { .Greater } else { .Less } }
+        order = a.name(syntax).cmp(b.name(syntax))
+        if !(order is .Equal) { return order }
+        let derived = a.is_derived(syntax)
+        if derived == b.is_derived(syntax) { .Equal } else if derived { .Less } else { .Greater }
+    })
+    found.dedup_by({ a, b => a.range == b.range && a.is_test == b.is_test && a.name(syntax) == b.name(syntax) })
+    let open: Vec<Node> = []
+    let tests: Vec<Test> = []
+    // How often each test was found on the line of the last one.
+    let occurrences: std.BTreeMap<TestName, u64> = std.BTreeMap.new()
+    let line: u64 = 0
+    for node in found {
+        while open.len() > 0 && open[open.len() - 1].range.end <= node.range.start { open.truncate(open.len() - 1) }
+        if !node.is_test { open.push(node); continue }
+        let suite = ""
+        for i in 0..open.len() {
+            if i > 0 { suite.push("::") }
+            suite.push(open[i].name(syntax))
+        }
+        let first_line = page.line(node.range.start)
+        if first_line != line {
+            occurrences.clear()
+            line = first_line
+        }
+        let key = TestName { suite: suite.clone(), name: node.name(syntax).to_owned() }
+        let occurrence = 1 + (occurrences.get_cloned(key) ?? 0)
+        occurrences.insert(key, occurrence)
+        let text = Range { start: node.range.start, end: page.blanks.text_before(contents, node.range.end) }
+        tests.push(Test {
+            name: node.name(syntax).to_owned()
+            suite
+            derived: node.is_derived(syntax)
+            first_line
+            last_line: page.last_line(text)
+            occurrence
+        })
+    }
+    tests
+}
+
+/// The modules by start that no namespace contains: inside one, the directory that a path starts from
+/// depends on how the crate reaches the file.
+priv fn modules_of(syntax: Syntax, page: Page) -> Vec<TestModule> {
+    let found = [Match { range: cut(syntax.modules[index].module.span, page.count), index } for index in 0..syntax.modules.len()]
+    found.retain({ each => !each.range.is_empty() })
+    found.sort_by({ a, b => a.range.cmp(b.range) })
+    found.dedup_by({ a, b => a.range == b.range && syntax.modules[a.index] == syntax.modules[b.index] })
+    let hiding = [cut(space.span, page.count) for space in syntax.namespaces]
+    hiding.sort_by({ a, b => a.start.cmp(b.start) })
+    let cover = Cover.new(hiding)
+    let modules: Vec<TestModule> = []
+    for each in found {
+        if !cover.is_outside(each.range.start) { continue }
+        let named = syntax.modules[each.index]
+        modules.push(TestModule { name: named.module.name.clone(), file: named.file.clone(), line: page.line(each.range.start) })
+    }
+    modules
+}
+
+/// The declaration that starts at `at`, on line `line`, or whose parent node starts there and which starts
+/// on the same line, as a function in an `export` statement does.
+priv fn Outline.preceded(outline: Outline, at: u64, line: u64) -> Option<Owner> {
+    let index = outline.declarations.view_of().partition_point({ each => each.range.start < at })
+    if index == outline.declarations.len() { return .None }
+    let declaration = outline.declarations[index]
+    let in_parent = declaration.parent_start == Option.Some(at) && declaration.first_line == line
+    if declaration.range.start == at || in_parent { .Some(.Declaration(index)) } else { .None }
+}
+
+/// The innermost declaration that contains the byte at `at`, else the file. Declarations nest, so it is
+/// the last one that starts at or before `at`, or one around it.
+priv fn Outline.containing(outline: Outline, at: u64) -> Owner {
+    let last = outline.declarations.view_of().partition_point({ each => each.range.start <= at })
+    let found = outline.around.nearest(last, { index => outline.declarations[index].range.end > at })
+    if found == 0 { .File } else { .Declaration(found - 1) }
+}
+
+/// The owner of a marker in the comment that starts at `start`.
+priv fn comment_owner(outline: Outline, start: u64) -> Owner {
+    let index = run_from(outline.runs, start)
+    if index < outline.runs.len() && outline.runs[index].range.start == start { outline.runs[index].owner }
+        else { outline.containing(start) }
+}
+
+/// The owner of line `line`, from 1: that of the comment or attribute its text starts in, else the
+/// declaration its text starts, or starts the parent of on that line, else the innermost declaration that
+/// contains its text, else the file. Also the file for a line that the file does not have.
+pub fn Outline.owner(outline: Outline, line: u64) -> Owner {
+    if line == 0 || line > outline.first_text.len() { return .File }
+    let at = outline.first_text[line - 1]
+    let after = outline.runs.view_of().partition_point({ run => run.range.start <= at })
+    if after > 0 && outline.runs[after - 1].range.end > at { return outline.runs[after - 1].owner }
+    outline.preceded(at, line) ?? outline.containing(at)
+}

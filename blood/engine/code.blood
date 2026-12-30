@@ -1,0 +1,349 @@
+/// Code markers: the scan of one code file, as `crates/mara-engine/src/code.rs`. At the grammar level a
+/// host parses the file and supplies what its grammar found, as `Syntax`. The engine loads no grammar.
+///
+/// What the host owes, beside the bytes of the file exactly as it parsed them:
+///   - Every offset counts bytes of those contents. A span past their end is cut to them, and a span that
+///     is then empty is dropped.
+///   - Each list of `Syntax` can come in any order. Entries of one list that cover the same bytes keep
+///     the order given: the first of such declarations names it, so give declarations in the order in
+///     which the grammar's queries match. `syntax_of` makes the lists from a grammar's captures so.
+///   - No comment is inside another. Where comments overlap, a marker counts once for each of them.
+namespace engine.code
+
+/// What starts a marker after its comment start.
+priv const MARA: [u8; 5] = b"@mara"
+
+/// What a grammar found in one file.
+@derive(Eq)
+pub struct Syntax {
+    /// The comment nodes, none inside another.
+    pub comments: Vec<engine.Span> = []
+    /// The attribute, decorator and annotation nodes.
+    pub attributes: Vec<engine.Span> = []
+    /// What the grammar's `tags.scm` defines, and the tests and namespaces.
+    pub declarations: Vec<SyntaxDeclaration> = []
+    /// The tests, once for each match: the same test can be there twice.
+    pub tests: Vec<NamedTest> = []
+    /// The nodes whose tests the runner does not run, as the body of a function in Python.
+    pub excluded: Vec<engine.Span> = []
+    /// The modules or suites that can hold tests.
+    pub namespaces: Vec<Named> = []
+    /// The modules whose file the source names.
+    pub modules: Vec<NamedModule> = []
+}
+
+/// A node with the text of its name.
+@derive(Eq)
+pub struct Named { pub name: str, pub span: engine.Span }
+
+@derive(Eq)
+pub struct NamedTest {
+    pub node: Named
+    /// Whether its cases can have other names, as those of a table do.
+    pub derived: bool
+}
+
+/// A module that names its file, as `#[path = "…"] mod name;` in Rust does.
+@derive(Eq)
+pub struct NamedModule {
+    pub module: Named
+    /// As written, relative to the directory of the source file.
+    pub file: str
+}
+
+/// A node that a query captures as a definition.
+@derive(Eq)
+pub struct SyntaxDeclaration {
+    pub name: str
+    pub span: engine.Span
+    /// Where the node's parent starts, `.None` for the root of the file.
+    pub parent_start: Option<u64>
+}
+
+/// What owns a marker or a line.
+@derive(Copy, Eq, Show)
+pub enum Owner {
+    /// At the basic level: that line, from 1.
+    Line(u64)
+    /// At the grammar level: the whole file.
+    File
+    /// At the grammar level: the declaration at this index of the file's `Outline`.
+    Declaration(u64)
+}
+
+/// A comment whose text starts with `@mara`.
+@derive(Eq)
+pub struct Marker {
+    /// From 1.
+    pub line: u64
+    /// `.None` when its words are not one name and one word of the form of an ID.
+    pub link: Option<MarkerLink>
+    pub owner: Owner
+}
+
+@derive(Eq)
+pub struct MarkerLink {
+    /// The forward name as written.
+    pub relation: str
+    pub id: str
+    /// The offset of the ID in the file.
+    pub id_start: u64
+}
+
+/// The markers of one file's contents, in line order.
+@derive(Eq)
+pub struct ScannedFile {
+    pub markers: Vec<Marker>
+    /// The bytes of a file with markers, which a rename rewrites, or of one that its grammar could not scan.
+    pub contents: Option<Vec<u8>>
+    /// How many lines the file has: a last line without a line feed counts.
+    pub lines: u64
+    /// At the grammar level, the file's declarations, and the owner of each line.
+    pub outline: Option<Outline>
+    /// Why the grammar did not scan the file, which was then scanned at the basic level.
+    pub fallback: Option<str>
+}
+
+/// Where an owner is.
+@derive(Copy, Eq, Show)
+pub struct Location {
+    pub line: u64
+    /// Its last line when it ends before the file does: a declaration's.
+    pub last_line: Option<u64>
+}
+
+/// Whether `text` has the form of an ID: `[A-Z][A-Z0-9]*(-[A-Z0-9]+)+`.
+pub fn is_id(text: str) -> bool { text.contains("-") && engine.schema.is_id_stem(text) }
+
+// @mara implements REQ-CODE-MARKER-LINKS
+/// Scans `contents` at the basic level for markers with the comment prefixes `prefixes`, and counts one
+/// code scan in `work`. A comment starts at the start of a line, after a space or tab, or where another
+/// comment ends.
+pub fn ScannedFile.scan(contents: [u8], prefixes: [str], mut work: engine.WorkCounts) -> ScannedFile {
+    work.code_scans += 1
+    let markers: Vec<Marker> = []
+    let starts = lines_of(contents)
+    let count = contents.len()
+    // The next `@mara` at or after the place reached. No comment before it holds a marker.
+    let mara = std.bytes.find(contents, 0, count, MARA)
+    while mara < count {
+        let line = line_at(starts, mara)
+        let end = line_end(contents, starts, line)
+        let from = starts[line - 1]
+        while mara < end {
+            let after = comment_start(contents, from, end, prefixes) ?? { break }
+            if marker(contents, after, end) is .Some(link) {
+                markers.push(Marker { line, link, owner: .Line(line) })
+            }
+            // A comment that ends on the line can have another one after it.
+            from = comment_end(contents, after, end)
+            if mara < from { mara = std.bytes.find(contents, from, count, MARA) }
+        }
+        if mara < end { mara = std.bytes.find(contents, end, count, MARA) }
+    }
+    scanned(contents, markers, starts.len(), .None)
+}
+
+/// `ScannedFile.scan` of a file that its language's grammar could not scan, for the reason `why`.
+pub fn ScannedFile.fallback(contents: [u8], prefixes: [str], move why: str, mut work: engine.WorkCounts) -> ScannedFile {
+    let file = ScannedFile.scan(contents, prefixes, mut work)
+    // The grammar is tried again on these bytes, also when the basic scan found no marker in them.
+    if file.contents is .None { file.contents = .Some(contents.to_vec()) }
+    file.fallback = .Some(why)
+    file
+}
+
+// @mara implements REQ-CODE-MARKER-LINKS
+/// Scans `contents` at the grammar level, from what its grammar found in it, and counts one code scan in
+/// `work`. A comment starts where its node starts, and on each later line of the node at the line's first
+/// text. A marker there starts with the longest of `prefixes` that fits. Text outside comments holds none.
+pub fn ScannedFile.scan_syntax(contents: [u8], prefixes: [str], syntax: Syntax, mut work: engine.WorkCounts) -> ScannedFile {
+    work.code_scans += 1
+    let count = contents.len()
+    let starts = lines_of(contents)
+    let outline = outline_of(contents, starts, syntax)
+    // Each `@mara`, and the markers that a comment going on over their line has there. Read once, so that
+    // comments that overlap do not read a line again.
+    let maras: Vec<u64> = []
+    let later: Vec<Marker> = []
+    let mara = std.bytes.find(contents, 0, count, MARA)
+    while mara < count {
+        maras.push(mara)
+        let line = line_at(starts, mara)
+        let end = line_end(contents, starts, line)
+        let seen = maras.len() > 1 && maras[maras.len() - 2] >= starts[line - 1]
+        if !seen {
+            if marker_at(contents, outline.first_text[line - 1], end, prefixes) is .Some(link) {
+                later.push(Marker { line, link, owner: .File })
+            }
+        }
+        mara = std.bytes.find(contents, mara + MARA.len, count, MARA)
+    }
+    let markers: Vec<Marker> = []
+    for comment in ranges_of(syntax.comments, count) {
+        let next = maras.view_of().partition_point({ at => at < comment.start })
+        if next == maras.len() || maras[next] + MARA.len > comment.end { continue }
+        let owner = comment_owner(outline, comment.start)
+        let first = line_at(starts, comment.start)
+        let last = line_at(starts, comment.end - 1)
+        if marker_at(contents, comment.start, line_end(contents, starts, first), prefixes) is .Some(link) {
+            markers.push(Marker { line: first, link, owner })
+        }
+        let at = later.view_of().partition_point({ each => each.line <= first })
+        while at < later.len() && later[at].line <= last {
+            markers.push(Marker { line: later[at].line, link: later[at].link.clone(), owner })
+            at += 1
+        }
+    }
+    scanned(contents, markers, starts.len(), .Some(outline))
+}
+
+priv fn scanned(contents: [u8], move markers: Vec<Marker>, lines: u64, move outline: Option<Outline>) -> ScannedFile {
+    let kept: Option<Vec<u8>> = if markers.is_empty() { .None } else { .Some(contents.to_vec()) }
+    ScannedFile { markers, contents: kept, lines, outline, fallback: .None }
+}
+
+/// The owner of line `line`, from 1: that line at the basic level. At the grammar level the declaration
+/// that owns it, else the file.
+pub fn ScannedFile.owner(file: ScannedFile, line: u64) -> Owner {
+    if file.outline is .Some(outline) { outline.owner(line) } else { .Line(line) }
+}
+
+/// The declaration that `owner` names in this file.
+pub fn ScannedFile.declaration(file: ScannedFile, owner: Owner) -> Option<view Declaration> from { file } {
+    if owner is .Declaration(index) {
+        if file.outline is .Some(outline) { return outline.declarations.get_view(index) }
+    }
+    .None
+}
+
+/// The place of `owner`: its declaration's lines, its line at the basic level, else the file's first line.
+pub fn ScannedFile.location(file: ScannedFile, owner: Owner) -> Location {
+    if file.declaration(owner) is .Some(held) {
+        return Location { line: held.first_line, last_line: .Some(held.last_line) }
+    }
+    Location { line: if owner is .Line(line) { line } else { 1 }, last_line: .None }
+}
+
+/// The marker of the comment that starts at `at`, on a line that ends at `end`. `.None` when no prefix
+/// stands there or no marker follows it. `.Some(.None)` when its words are no marker's.
+priv fn marker_at(contents: [u8], at: u64, end: u64, prefixes: [str]) -> Option<Option<MarkerLink>> {
+    let length = longest_prefix(contents[at..end], prefixes) ?? { return .None }
+    marker(contents, at + length, end)
+}
+
+/// The marker after the comment start that ends at `after`, on a line that ends at `end`, as `marker_at`.
+/// Reads no further than the first word too many, so that comments that overlap share no long text.
+priv fn marker(contents: [u8], after: u64, end: u64) -> Option<Option<MarkerLink>> {
+    let closer = Closer.of(contents, after)
+    if closer.shared > 0 && closer.ends(contents, after - closer.shared, end) { return .None }
+    let at = after
+    while !closer.ends(contents, at, end) && is_gap(contents[at]) { at += 1 }
+    if !contents[at..end].starts_with(MARA) { return .None }
+    at += MARA.len
+    if !closer.ends(contents, at, end) && !is_gap(contents[at]) && contents[at] != '\r' { return .None }
+    // Carriage returns at the end belong to no word, but between other bytes they do. So a word of them
+    // alone counts only when another word follows.
+    let words: Vec<Range> = []
+    let id_end = at
+    let read: u64 = 0
+    let real: u64 = 0
+    loop {
+        while !closer.ends(contents, at, end) && is_gap(contents[at]) { at += 1 }
+        if closer.ends(contents, at, end) { break }
+        let start = at
+        let text_end = at
+        while !closer.ends(contents, at, end) && !is_gap(contents[at]) {
+            at += 1
+            if contents[at - 1] != '\r' { text_end = at }
+        }
+        read += 1
+        if read <= 2 { words.push(Range { start, end: at }) }
+        if text_end > start {
+            if read > 2 { return .Some(.None) }
+            real = read
+            id_end = text_end
+        }
+    }
+    if real != 2 { return .Some(.None) }
+    let relation = contents[words[0].start..words[0].end]
+    let id = contents[words[1].start..id_end]
+    if !std.bytes.is_valid_utf8(relation) || !std.bytes.is_valid_utf8(id) { return .Some(.None) }
+    let link = MarkerLink {
+        relation: std.text.from_utf8_lossy(relation)
+        id: std.text.from_utf8_lossy(id)
+        id_start: words[1].start
+    }
+    if is_id(link.id) { .Some(.Some(link)) } else { .Some(.None) }
+}
+
+/// What can end a comment within its line.
+priv struct Closer {
+    /// Empty for a comment that ends with its line.
+    close: str
+    /// How many bytes of the comment start can belong to `close`.
+    shared: u64
+}
+
+/// What ends the comment whose start ends at `after`. A `*` stands for `/**` and for the later lines of a
+/// block comment: `/**/` is a whole comment and `*/` ends one, but `/*/` does not.
+priv fn Closer.of(contents: [u8], after: u64) -> Closer {
+    let start = contents[0..after]
+    if start.ends_with("/*") { Closer { close: "*/", shared: 0 } }
+        else if start.ends_with("*") { Closer { close: "*/", shared: 1 } }
+        else if start.ends_with("<!--") { Closer { close: "-->", shared: 0 } }
+        else { Closer { close: "", shared: 0 } }
+}
+
+/// Whether the text of the comment ends at `at`, on a line that ends at `end`.
+priv fn Closer.ends(closer: Closer, contents: [u8], at: u64, end: u64) -> bool {
+    at >= end || (closer.close.len() > 0 && contents[at..end].starts_with(closer.close))
+}
+
+/// Where the line goes on after the comment whose start ends at `after`: behind its closing delimiter,
+/// else at the line's end.
+priv fn comment_end(contents: [u8], after: u64, end: u64) -> u64 {
+    let closer = Closer.of(contents, after)
+    if closer.close.is_empty() { return end }
+    let at = std.bytes.find(contents, after - closer.shared, end, closer.close)
+    if at == end { end } else { at + closer.close.len() }
+}
+
+/// Where the first comment at or after `from` starts its text, on a line that ends at `end`. `from` is
+/// the start of the line or the end of a comment.
+priv fn comment_start(contents: [u8], from: u64, end: u64, prefixes: [str]) -> Option<u64> {
+    for at in from..end {
+        if at > from && !is_gap(contents[at - 1]) { continue }
+        if longest_prefix(contents[at..end], prefixes) is .Some(length) { return .Some(at + length) }
+    }
+    .None
+}
+
+/// The length of the longest of `prefixes` that `text` starts with.
+priv fn longest_prefix(text: [u8], prefixes: [str]) -> Option<u64> {
+    let longest: Option<u64> = .None
+    for prefix in prefixes {
+        if text.starts_with(prefix) && prefix.len() >= (longest ?? 0) { longest = .Some(prefix.len()) }
+    }
+    longest
+}
+
+/// Whether `b` separates the words of a marker.
+priv fn is_gap(b: u8) -> bool { b == ' ' || b == '\t' }
+
+/// Where the lines of `contents` start. Only a line feed ends a line, and none starts after the last one.
+priv fn lines_of(contents: [u8]) -> Vec<u64> {
+    let starts = engine.line_starts(contents)
+    if starts[starts.len() - 1] == contents.len() { starts.truncate(starts.len() - 1) }
+    starts
+}
+
+/// The line, from 1, that holds the byte at `at`.
+priv fn line_at(starts: [u64], at: u64) -> u64 { std.num.max(starts.partition_point({ start => start <= at }), 1) }
+
+/// Where line `line`, from 1, ends, before its line feed.
+priv fn line_end(contents: [u8], starts: [u64], line: u64) -> u64 {
+    if line < starts.len() { return starts[line] - 1 }
+    let count = contents.len()
+    if count > 0 && contents[count - 1] == '\n' { count - 1 } else { count }
+}

@@ -1,0 +1,42 @@
+/// The work of a growth test, counted without a clock. No counter of Blood sees all of it: its own machine
+/// counts steps, but a copy of a whole buffer is one step at any length, and only a native program counts
+/// the bytes of the buffers that it makes. So each growth test runs twice, with the same input and bound:
+///
+/// - with `steps()` in a test that takes a `std.Tape`, which runs in Blood's machine, and
+/// - with `bytes()` in a test without one, which runs natively.
+///
+/// A copy into room that a buffer already has makes no buffer, so neither sees its length. Such are
+/// `push_bytes`, `push_str` and `append_copy` without growth, `copy_within`, `copy_from_slice`, `insert_copy`
+/// and `remove_copy`. Neither sees the length of two equal texts that are compared.
+namespace growth
+
+@derive(Copy)
+pub struct Meter {
+    pub read: fn() -> u64
+    /// What a run may take beside the bound. Buffers grow in jumps, and small texts and lists have none.
+    pub free: u64
+    /// Whether each thing that the work visits counts.
+    pub visits: bool
+}
+
+priv fn steps_so_far() -> u64 { std.perf.steps() }
+priv fn bytes_so_far() -> u64 { std.perf.heap_bytes() }
+
+/// The steps of Blood's own machine. They depend only on the program and its input.
+pub fn steps() -> Meter { Meter { read: steps_so_far, free: 0, visits: true } }
+
+/// The bytes of all buffers that this thread makes, freed or not.
+pub fn bytes() -> Meter { Meter { read: bytes_so_far, free: 4096, visits: false } }
+
+pub fn Meter.now(meter: Meter) -> u64 {
+    let read = meter.read
+    read()
+}
+
+/// Whether `after` is at most `tenths` tenths of `before`.
+pub fn Meter.within(meter: Meter, before: u64, after: u64, tenths: u64) -> bool {
+    after * 10 <= before * tenths + meter.free * 10
+}
+
+/// Whether the work can have visited `count` things. Work that visits need not make buffers.
+pub fn Meter.visited(meter: Meter, work: u64, count: u64) -> bool { !meter.visits || work >= count }

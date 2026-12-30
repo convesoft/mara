@@ -1,0 +1,6 @@
+/// Prints what the engine reads of code files, for reference/code.mjs. Not part of the port.
+Package {
+    name: "codeprobe"
+    caps: []
+    deps: [Dep { name: "engine", caps: [] }]
+}

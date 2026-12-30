@@ -52,8 +52,9 @@ const SANDBOX_TESTS = ["mara/sandbox/confinement_tests.blood"];
 const SANDBOX_CONTROL = "mara.sandbox.the helper without an attempt passes";
 
 /**
- * The files whose tests use the host. Blood runs them each time, as it does those that count steps
- * with `std.perf`. The tests of every other file must stay pure, so that Blood caches their verdicts.
+ * The files whose tests use the host. Blood runs them each time, as it does those that count steps or
+ * bytes with `std.perf` or blood/growth/. The tests of every other file must stay pure, so that Blood
+ * caches their verdicts.
  */
 const HOST_TESTS = [
   ...SANDBOX_TESTS,
@@ -90,8 +91,8 @@ function pureTests(copy, host) {
   if (missing.length) throw new Error(`no test file is named ${missing}`);
   const text = (file) => fs.readFileSync(path.join(root, file), "utf8");
   // In code only: a comment that names it must not exempt the file.
-  const countsSteps = (file) => /\bstd\.perf\./.test(text(file).replace(/\/\/.*/g, ""));
-  const pure = files.filter((file) => !host.includes(file) && !countsSteps(file));
+  const countsWork = (file) => /\b(std\.perf|growth)\./.test(text(file).replace(/\/\/.*/g, ""));
+  const pure = files.filter((file) => !host.includes(file) && !countsWork(file));
   const declared = pure.flatMap((file) => text(file).match(/^test "/gm) ?? []);
   return { files: pure, count: declared.length };
 }

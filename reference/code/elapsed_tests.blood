@@ -1,0 +1,17 @@
+namespace engine.code
+
+priv fn nanoseconds() -> u64 { std.perf.now_ns() }
+
+// The bound of `ends_nested_declarations_in_time_proportional_to_the_file` in Rust, on the elapsed time itself,
+// for a native release build. `dev verify code` adds this file to its copies of blood/engine/, whose own tests
+// read no clock. Other programs can only add to a time, so the shortest of several trials is compared.
+test "nested declarations end in time proportional to the file" {
+    let clock = growth.Meter { read: nanoseconds, free: 0, visits: true }
+    let (without, with) = nested_declarations(clock)
+    for _ in 0..6 {
+        let (one, other) = nested_declarations(clock)
+        without = std.num.min(without, one)
+        with = std.num.min(with, other)
+    }
+    assert slower(without, with, 10) == ""
+}

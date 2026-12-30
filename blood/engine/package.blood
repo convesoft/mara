@@ -9,4 +9,5 @@ Package {
         Dep { name: "textnorm", caps: [] },
         Dep { name: "tomlread", caps: [] },
     ]
+    test_deps: [Dep { name: "growth", caps: [] }]
 }

@@ -1,68 +1,89 @@
 namespace engine.document
 
-// How the work of reading a document grows with its length, in steps of Blood's own machine, as in
+// How the work of reading a document grows with its length, counted as in
 // ../scaling_tests.blood. Each text makes a careless reader visit something again for each of its parts.
-// A test with a tape runs with the seeds 0 to 7, and each case has one seed. The sizes are small, so that
+// Blood runs each test with the seeds 0 to 7, and each case has one seed. The sizes are small, so that
 // the tests take seconds. `dev verify markdown` plants faults that these tests must find at these sizes.
 
-/// Whether reading `make(n)` takes at most 2.3 times the steps for each doubling of `first`, up to 16
-/// times as many, and at least one step for each byte of the text at the end.
-priv fn near_linear(first: u64, make: |u64| -> str) -> bool {
+/// Whether reading `make(n)` takes at most 2.3 times the work for each doubling of `first`, up to 16
+/// times as many, and can have visited each byte of the text at the end.
+priv fn near_linear(first: u64, meter: growth.Meter, make: |u64| -> str) -> bool {
     let size = first
-    let before = reading(make(size))
+    let before = reading(make(size), meter)
     for _ in 0..4 {
         size *= 2
-        let steps = reading(make(size))
-        if steps * 10 > before * 23 { return false }
-        before = steps
+        let spent = reading(make(size), meter)
+        if !meter.within(before, spent, 23) { return false }
+        before = spent
     }
-    before >= make(size).len()
+    meter.visited(before, make(size).len())
 }
 
-/// The steps to read `text`. It is read once, whatever it holds.
-priv fn reading(text: str) -> u64 {
+/// The work to read `text`. It is read once, whatever it holds.
+priv fn reading(text: str, meter: growth.Meter) -> u64 {
     let work = engine.WorkCounts {}
-    let start = std.perf.steps()
+    let start = meter.now()
     let document = parse(text, mut work)
-    let steps = std.perf.steps() - start
+    let spent = meter.now() - start
     assert work == engine.WorkCounts { parses: 1 } && document.refusal("a.mara.md") is .None
-    steps
+    spent
 }
 
 /// Reads `n` times one of `parts`, by the seed, with the text after it.
-priv fn repeated(seed: u64, mut t: std.Tape, parts: [(str, str)]) -> bool {
-    let _ = t.pick(1)
+priv fn repeated(seed: u64, meter: growth.Meter, parts: [(str, str)]) -> bool {
     if seed >= parts.len { return true }
     let (part, end) = parts[seed].clone()
-    near_linear(16) { n => "${part.repeat(n)}$end" }
+    near_linear(16, meter) { n => "${part.repeat(n)}$end" }
+}
+
+priv fn brackets(seed: u64, meter: growth.Meter) {
+    assert repeated(seed, meter, [("[", "x"), ("[a](", ""), ("![[]()", ""), ("[a](<b", ""), ("[a](b 'c", ""), ("[a][", "]"), ("a]", ""), ("[^", "]")])
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
 test "document_parse_brackets_growth_per_doubling" (seed: u64, mut t: std.Tape) {
-    assert repeated(seed, mut t, [("[", "x"), ("[a](", ""), ("![[]()", ""), ("[a](<b", ""), ("[a](b 'c", ""), ("[a][", "]"), ("a]", ""), ("[^", "]")])
+    let _ = t.pick(1)
+    brackets(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_brackets_bytes_growth_per_doubling" (seed: u64) { brackets(seed, growth.bytes()) }
+
+priv fn emphasis(seed: u64, meter: growth.Meter) {
+    assert repeated(seed, meter, [("*a_ ", ""), ("*", "a"), ("a **b ", "c* d*"), ("a**b_c* ", ""), ("~~a ~b ", ""), ("*a **a ", ""), ("_a", "__")])
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
 test "document_parse_emphasis_growth_per_doubling" (seed: u64, mut t: std.Tape) {
-    assert repeated(seed, mut t, [("*a_ ", ""), ("*", "a"), ("a **b ", "c* d*"), ("a**b_c* ", ""), ("~~a ~b ", ""), ("*a **a ", ""), ("_a", "__")])
+    let _ = t.pick(1)
+    emphasis(seed, growth.steps())
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
-test "document_parse_code_and_html_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+test "document_parse_emphasis_bytes_growth_per_doubling" (seed: u64) { emphasis(seed, growth.bytes()) }
+
+priv fn code_and_html(seed: u64, meter: growth.Meter) {
     // No line starts with `<`, which would make all of it one HTML block. The long words
     // make a second look at the rest of the text cost more than all other work.
     let long = "a".repeat(200)
-    assert repeated(seed, mut t, [
+    assert repeated(seed, meter, [
         ("`a``b", ""), ("a <!-- $long ", ""), ("a <?$long ", ""), ("a <!X$long ", ""), ("a <![CDATA[$long", ""), ("<a b='$long", ""), ("&amp", ""), ("\\", "")
     ])
 }
 
-/// Runs of 1, 2, 3 … backticks: `n` bytes hold about the square root of it, and none has an end.
 // @mara verifies REQ-NEAR-LINEAR-SCALING
-test "document_parse_backtick_runs_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+test "document_parse_code_and_html_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
+    code_and_html(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_code_and_html_bytes_growth_per_doubling" (seed: u64) { code_and_html(seed, growth.bytes()) }
+
+/// Runs of 1, 2, 3 … backticks: `n` bytes hold about the square root of it, and none has an end.
+priv fn backtick_runs(seed: u64, meter: growth.Meter) {
     if seed > 0 { return }
-    assert near_linear(512) { n =>
+    assert near_linear(512, meter) { n =>
         let text = ""
         let run: u64 = 1
         while text.len() < n {
@@ -75,27 +96,49 @@ test "document_parse_backtick_runs_growth_per_doubling" (seed: u64, mut t: std.T
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
-test "document_parse_containers_growth_per_doubling" (seed: u64, mut t: std.Tape) {
-    assert repeated(seed, mut t, [(">", " a"), ("> ", "a\nb"), ("- ", "x"), ("- a\n", ""), ("> a\n\n", ""), ("1. a\n\n", ""), ("[^a]: ", "x"), ("* ", "")])
+test "document_parse_backtick_runs_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    backtick_runs(seed, growth.steps())
 }
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_backtick_runs_bytes_growth_per_doubling" (seed: u64) { backtick_runs(seed, growth.bytes()) }
+
+priv fn containers(seed: u64, meter: growth.Meter) {
+    assert repeated(seed, meter, [(">", " a"), ("> ", "a\nb"), ("- ", "x"), ("- a\n", ""), ("> a\n\n", ""), ("1. a\n\n", ""), ("[^a]: ", "x"), ("* ", "")])
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_containers_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    containers(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_containers_bytes_growth_per_doubling" (seed: u64) { containers(seed, growth.bytes()) }
 
 /// Many lines inside many containers, `n` of each. The empty lines go on with every list, and the lazy ones
 /// with none.
-// @mara verifies REQ-NEAR-LINEAR-SCALING
-test "document_parse_deep_lines_growth_per_doubling" (seed: u64, mut t: std.Tape) {
-    let _ = t.pick(1)
+priv fn deep_lines(seed: u64, meter: growth.Meter) {
     let ends = [("- ", "x", "\n"), ("- ", "```", "\n"), ("- ", "<div>", "\n"), ("- > - ", "x", "\n"), ("> ", "x\n", "a\n")]
     if seed >= ends.len { return }
     let (marker, text, line) = ends[seed].clone()
-    assert near_linear(16) { n => "${marker.repeat(n)}$text${line.repeat(n)}" }
+    assert near_linear(16, meter) { n => "${marker.repeat(n)}$text${line.repeat(n)}" }
 }
 
-/// Notes inside each other, which all end in the same white space.
 // @mara verifies REQ-NEAR-LINEAR-SCALING
-test "document_parse_nested_notes_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+test "document_parse_deep_lines_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
+    deep_lines(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_deep_lines_bytes_growth_per_doubling" (seed: u64) { deep_lines(seed, growth.bytes()) }
+
+/// Notes inside each other, which all end in the same white space.
+priv fn nested_notes(seed: u64, meter: growth.Meter) {
     if seed > 0 { return }
-    assert near_linear(16) { n =>
+    assert near_linear(16, meter) { n =>
         let text = ""
         for i in 0..n { text.push("[^${1000 + i}]: - ") }
         text.push("x")
@@ -105,10 +148,17 @@ test "document_parse_nested_notes_growth_per_doubling" (seed: u64, mut t: std.Ta
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
-test "document_parse_references_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+test "document_parse_nested_notes_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
+    nested_notes(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_nested_notes_bytes_growth_per_doubling" (seed: u64) { nested_notes(seed, growth.bytes()) }
+
+priv fn references(seed: u64, meter: growth.Meter) {
     if seed >= 5 { return }
-    assert near_linear(16) { n =>
+    assert near_linear(16, meter) { n =>
         let text = ""
         for i in 0..n {
             text.push(match seed {
@@ -124,10 +174,17 @@ test "document_parse_references_growth_per_doubling" (seed: u64, mut t: std.Tape
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
-test "document_parse_tables_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+test "document_parse_references_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
+    references(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_references_bytes_growth_per_doubling" (seed: u64) { references(seed, growth.bytes()) }
+
+priv fn tables(seed: u64, meter: growth.Meter) {
     if seed >= 5 { return }
-    assert near_linear(16) { n =>
+    assert near_linear(16, meter) { n =>
         match seed {
             0 => "|a|b|\n|-|-|\n${"|a|b|\n".repeat(n)}"
             1 => "|a|b|\n|-|-|\n|c|\n\n".repeat(n)
@@ -140,10 +197,17 @@ test "document_parse_tables_growth_per_doubling" (seed: u64, mut t: std.Tape) {
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
-test "document_parse_items_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+test "document_parse_tables_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
+    tables(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_tables_bytes_growth_per_doubling" (seed: u64) { tables(seed, growth.bytes()) }
+
+priv fn items(seed: u64, meter: growth.Meter) {
     if seed >= 6 { return }
-    assert near_linear(8) { n =>
+    assert near_linear(8, meter) { n =>
         let text = ""
         for i in 0..n {
             text.push(match seed {
@@ -158,3 +222,12 @@ test "document_parse_items_growth_per_doubling" (seed: u64, mut t: std.Tape) {
         text
     }
 }
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_items_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    items(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "document_parse_items_bytes_growth_per_doubling" (seed: u64) { items(seed, growth.bytes()) }

@@ -1,0 +1,266 @@
+/// The code files of a project and the links that their markers make with its items, as `CodeLayer`,
+/// `CodeLinks` and `rename` in `crates/mara-engine/src/code.rs`.
+namespace engine.code
+
+/// The diagnostic codes of markers.
+pub const INVALID_MARKER: str = "invalid-marker"
+pub const UNRESOLVED_MARKER: str = "unresolved-marker"
+pub const DISALLOWED_TARGET: str = "disallowed-target"
+
+/// The version of the keys of the layer and of its links.
+priv const LAYER_VERSION: u32 = 2
+
+/// One scanned code file.
+pub struct CodeFile {
+    /// Relative to the project root.
+    pub path: str
+    /// Its `engine.marker_key`.
+    pub key: engine.Digest
+    pub scanned: ScannedFile
+    /// Whether the configuration pins a grammar for its language.
+    pub pinned: bool
+}
+
+/// Whether the grammar of the file's language did not scan it.
+pub fn CodeFile.fell_back(file: CodeFile) -> bool { file.pinned && file.scanned.outline.is_none() }
+
+/// Every code file that the configuration declares and the request read, by path.
+pub struct CodeLayer {
+    priv files: Vec<CodeFile>
+    priv key: engine.Digest
+    /// The problems that may hide code: a code file that cannot be read, or a place that may hold one. Code
+    /// is completely read when there is none.
+    pub unread: Vec<engine.Diagnostic>
+    /// Pinned grammars that fell back for at least one file, parse failures of a single file included.
+    pub fallbacks: Vec<engine.Diagnostic>
+}
+
+/// The layer of `files`, which have distinct paths and can come in any order.
+pub fn CodeLayer.new(move files: Vec<CodeFile>, move unread: Vec<engine.Diagnostic>, move fallbacks: Vec<engine.Diagnostic>) -> CodeLayer {
+    files.sort_by({ a, b => a.path.cmp(b.path) })
+    fallbacks.sort_by({ a, b => a.line.cmp(b.line) })
+    let key = engine.KeyHasher.new("mara code layer", LAYER_VERSION)
+    for file in files {
+        key.bytes(file.path)
+        key.digest(file.key)
+        key.u32(if file.fell_back() { 1 } else { 0 })
+    }
+    CodeLayer { files, key: key.finish(), unread, fallbacks }
+}
+
+/// The key of the files in path order: of each its path, its key and whether it fell back.
+pub fn CodeLayer.key(layer: CodeLayer) -> engine.Digest { layer.key }
+
+/// In path order.
+pub fn CodeLayer.files(layer: CodeLayer) -> [CodeFile] { layer.files }
+
+/// The index of the file at `path`.
+pub fn CodeLayer.file(layer: CodeLayer, path: str) -> Option<u64> {
+    let at = layer.files.view_of().binary_search_by({ file => file.path.cmp(path) }) ?? { return .None }
+    .Some(at)
+}
+
+/// The items that markers can name, in the order of the snapshot, whose indices the links use.
+pub struct CodeTargets { priv kinds: Vec<str>, priv by_id: Lists<str, u64> }
+
+pub fn CodeTargets.new() -> CodeTargets { CodeTargets { kinds: [], by_id: Lists.new() } }
+
+/// Adds the next item, of type `kind`, with the values of its `ID` rows.
+pub fn CodeTargets.add(mut targets: CodeTargets, kind: str, ids: [str]) {
+    let index = targets.kinds.len()
+    targets.kinds.push(kind.clone())
+    for id in ids {
+        let held = targets.by_id.of(id)
+        if held.is_empty() || held[held.len() - 1] != index { targets.by_id.add(id, index) }
+    }
+}
+
+/// Lists by key, each in the order of its additions. The first list belongs to no key and stays empty.
+priv struct Lists<K, T> { places: std.BTreeMap<K, u64>, lists: Vec<Vec<T>> }
+
+priv fn Lists.new<K, T>() -> Lists<K, T> { Lists { places: std.BTreeMap.new(), lists: [[]] } }
+
+priv fn Lists.add<K: std.Ord + std.Clone, T>(mut all: Lists<K, T>, key: K, move item: T) {
+    let place = all.places.get_cloned(key) ?? all.lists.len()
+    if place == all.lists.len() {
+        all.places.insert(key.clone(), place)
+        all.lists.push([])
+    }
+    all.lists[place].push(item)
+}
+
+/// The list at `key`, empty when nothing was added there.
+priv fn Lists.of<K: std.Ord, T>(all: Lists<K, T>, key: K) -> [T] from { all } {
+    all.lists[all.places.get_cloned(key) ?? 0].view_of()
+}
+
+/// A marker that names a declared relation and an ID that items have.
+@derive(Eq)
+pub struct CodeLink {
+    /// The file's index in the layer.
+    pub file: u64
+    /// The marker's index in its file.
+    pub marker: u64
+    pub line: u64
+    /// What owns the marker, which names its code location.
+    pub owner: Owner
+    /// The relation's forward name.
+    pub relation: str
+    /// The items whose ID the marker names.
+    pub items: Vec<u64>
+}
+
+/// A marker by its file's index in the layer and its line.
+@derive(Copy, Eq, Show)
+pub struct MarkerPlace { pub file: u64, pub line: u64 }
+
+/// The code links of a layer, and the problems of its markers.
+pub struct CodeLinks {
+    /// In path and line order.
+    pub links: Vec<CodeLink>
+    /// `invalid-marker`, `unresolved-marker` and `disallowed-target`, in path and line order.
+    pub problems: Vec<engine.Diagnostic>
+    priv key: engine.Digest
+    /// The links that target each item.
+    priv incoming: Lists<u64, u64>
+    priv naming: Lists<str, MarkerPlace>
+}
+
+// @mara implements REQ-CODE-MARKER-LINKS
+/// Resolves every marker of `layer` against `targets`, the items of the snapshot whose key is `snapshot`:
+/// one pass over the markers, each looked up once. A project without a schema has no code links, and only the
+/// markers whose words are malformed are problems.
+pub fn CodeLinks.new(layer: CodeLayer, schema: Option<engine.schema.Schema>, targets: CodeTargets, snapshot: engine.Digest) -> CodeLinks {
+    let key = engine.KeyHasher.new("mara code links", LAYER_VERSION)
+    key.digest(snapshot)
+    key.digest(layer.key())
+    let all = CodeLinks { links: [], problems: [], key: key.finish(), incoming: Lists.new(), naming: Lists.new() }
+    let from_code: Vec<str> = []
+    if schema is .Some(declared) {
+        for relation in declared.relations {
+            if relation.targets_of(engine.schema.CODE_SOURCE).is_some() { from_code.push(relation.name.clone()) }
+        }
+    }
+    for file in 0..layer.files.len() {
+        let path = layer.files[file].path
+        let markers = layer.files[file].scanned.markers.view_of()
+        for number in 0..markers.len() {
+            let line = markers[number].line
+            let .Some(link) = markers[number].link else {
+                all.problems.push(engine.Diagnostic.error(INVALID_MARKER, path, line, "a marker is `@mara`, a relation's forward name and an ID, and nothing after them, such as `@mara implements REQ-LOGIN`"))
+                continue
+            }
+            all.naming.add(link.id, MarkerPlace { file, line })
+            let .Some(declared) = schema else { continue }
+            let .Some(relation) = declared.relation_named(link.relation) else {
+                all.problems.push(engine.Diagnostic.error(INVALID_MARKER, path, line, "`${link.relation}` is no relation that the schema declares; the relations from code are ${names(from_code)}"))
+                continue
+            }
+            let items = targets.by_id.of(link.id)
+            if items.is_empty() {
+                all.problems.push(engine.Diagnostic.error(UNRESOLVED_MARKER, path, line, "no item has the ID `${link.id}`: correct the marker, or rename it with the item if its ID changed"))
+                continue
+            }
+            if disallowed(relation, targets, items) is .Some(item) {
+                let message = if relation.targets_of(engine.schema.CODE_SOURCE) is .Some(types) {
+                    "`${link.relation}` leads from code to ${names(types)}, not to `${targets.kinds[item]}` `${link.id}`"
+                } else { "`${link.relation}` does not lead from code; the relations from code are ${names(from_code)}" }
+                all.problems.push(engine.Diagnostic.error(DISALLOWED_TARGET, path, line, message))
+            }
+            for item in items { all.incoming.add(item, all.links.len()) }
+            all.links.push(CodeLink {
+                file
+                marker: number
+                line
+                owner: markers[number].owner
+                relation: link.relation.clone()
+                items: items.to_vec()
+            })
+        }
+    }
+    all
+}
+
+/// The first of `items` whose type `relation` does not allow from code.
+priv fn disallowed(relation: engine.schema.RelationDecl, targets: CodeTargets, items: [u64]) -> Option<u64> {
+    let types = relation.targets_of(engine.schema.CODE_SOURCE) ?? { return .Some(items[0]) }
+    for item in items { if !engine.is_among(targets.kinds[item], types) { return .Some(item) } }
+    .None
+}
+
+/// How many names a message lists.
+priv const NAMED: u64 = 10
+
+/// `names`, each in backticks, the first ones and how many more, or `none`.
+priv fn names(names: [str]) -> str {
+    if names.is_empty() { return "none" }
+    let listed: Vec<str> = []
+    for name in names[0..std.num.min(names.len(), NAMED)] { listed.push("`$name`") }
+    if names.len() > NAMED { listed.push("and ${names.len() - NAMED} more") }
+    std.text.join(listed, ", ")
+}
+
+/// The key of the snapshot and the layer together.
+pub fn CodeLinks.key(all: CodeLinks) -> engine.Digest { all.key }
+
+/// The links that target the item `item`, as indices of `links`, in path and line order.
+pub fn CodeLinks.incoming(all: CodeLinks, item: u64) -> [u64] from { all } {
+    all.incoming.of(item)
+}
+
+/// Every marker that names `id`, whatever its relation, in path and line order.
+pub fn CodeLinks.naming(all: CodeLinks, id: str) -> [MarkerPlace] from { all } {
+    all.naming.of(id)
+}
+
+/// The links whose marker is in the file at layer index `file`, in line order.
+pub fn CodeLinks.in_file(all: CodeLinks, file: u64) -> [CodeLink] {
+    let links = all.links.view_of()
+    let start = links.partition_point({ link => link.file < file })
+    let end = links.partition_point({ link => link.file <= file })
+    links[start..end]
+}
+
+/// The new contents of one code file in which a rename replaces the ID of markers.
+@derive(Eq)
+pub struct CodeEdit { pub path: str, pub contents: Vec<u8> }
+
+/// The rename would not leave the markers of the file at `path` as they are but for the ID, so nothing is
+/// to be written.
+@derive(Eq, Show)
+pub struct RenameRefused { pub path: str }
+
+// @mara implements REQ-MINIMAL-REWRITE
+/// The edits that rename the ID `old_id` to `new_id` in every marker of `layer` that names it: only the
+/// ID's bytes change. A file with no such marker is not edited.
+///
+/// Each edit is checked first: the bytes replaced are the old ID, and the new one has the form of an ID, so
+/// the line stays a marker of the same relation.
+pub fn rename(layer: CodeLayer, old_id: str, new_id: str) -> Vec<CodeEdit> fails { RenameRefused } {
+    let edits: Vec<CodeEdit> = []
+    if old_id == new_id { return edits }
+    let old: [u8] = old_id
+    for file in layer.files {
+        let bytes: [u8] = if file.scanned.contents is .Some(kept) { kept.view_of() } else { [] }
+        let offsets: Vec<u64> = []
+        for marker in file.scanned.markers {
+            if marker.link is .Some(link) { if link.id == old_id { offsets.push(link.id_start) } }
+        }
+        if offsets.is_empty() { continue }
+        // Where comments overlap, a marker is there once for each of them.
+        offsets.sort()
+        offsets.dedup()
+        let contents = std.bytes.Bytes.new()
+        let copied: u64 = 0
+        for at in offsets {
+            let held = at >= copied && at <= bytes.len() && bytes[at..].starts_with(old)
+            if !held || !is_id(new_id) { fail RenameRefused { path: file.path.clone() } }
+            contents.push_bytes(bytes[copied..at])
+            contents.push_str(new_id)
+            copied = at + old.len()
+        }
+        contents.push_bytes(bytes[copied..])
+        edits.push(CodeEdit { path: file.path.clone(), contents: std.bytes.Bytes.into_vec(move contents) })
+    }
+    edits
+}

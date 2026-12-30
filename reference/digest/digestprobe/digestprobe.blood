@@ -196,6 +196,22 @@ priv fn scan(mut f: Fields) -> str {
     "${engine.scan_hash(inputs)}"
 }
 
+/// The key of a layer of code files, and that of its links with a snapshot.
+priv fn code(mut f: Fields) -> str {
+    let documents = snapshot(mut f)
+    let files: Vec<engine.code.CodeFile> = []
+    for _ in 0..f.number() {
+        let path = f.text()
+        let key = f.digest()
+        // Without an outline, which is what falling back means.
+        let scanned = engine.code.ScannedFile.scan("", [], mut engine.WorkCounts {})
+        files.push(engine.code.CodeFile { path, key, scanned, pinned: f.number() == 1 })
+    }
+    let layer = engine.code.CodeLayer.new(files, [], [])
+    let links = engine.code.CodeLinks.new(layer, .None, engine.code.CodeTargets.new(), documents)
+    "${layer.key()} ${links.key()}"
+}
+
 // The keys below have inputs that are still to be ported. Their rules are recorded in the issues that own them,
 // and compared here so that the records are exact.
 
@@ -210,21 +226,6 @@ priv fn snapshot(mut f: Fields) -> engine.Digest {
         key.digest(engine.Digest.of_bytes(f.next()))
     }
     key.finish()
-}
-
-/// mara-gkp7rg: each code file, by path, and then the links of the layer with a snapshot.
-priv fn code(mut f: Fields) -> str {
-    let documents = snapshot(mut f)
-    let layer = engine.KeyHasher.new("mara code layer", 2)
-    for _ in 0..f.number() {
-        layer.bytes(f.next())
-        layer.digest(f.digest())
-        layer.u32(f.number().to_u32())
-    }
-    let links = engine.KeyHasher.new("mara code links", 2)
-    links.digest(documents)
-    links.digest(layer.finish())
-    "${layer.finish()} ${links.finish()}"
 }
 
 /// mara-e3swe7: the snapshot, the program's files, the supplied relations, the outputs and the limits.

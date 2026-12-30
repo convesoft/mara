@@ -1,0 +1,323 @@
+/// The answers that oracle.rs also prints, byte for byte.
+namespace codeprobe
+
+/// A record's contents: numbers of four bytes, the lowest first, and texts and lists after their length.
+priv struct Input { bytes: view [u8], at: u64 }
+
+priv fn Input.number(mut input: Input) -> u64 {
+    let number = std.bytes.load_u32_le(input.bytes, input.at).to_u64()
+    input.at += 4
+    if number == std.u32.MAX.to_u64() { std.u64.MAX } else { number }
+}
+
+priv fn Input.bytes(mut input: Input) -> Vec<u8> {
+    let length = input.number()
+    input.at += length
+    input.bytes[input.at - length..input.at].to_vec()
+}
+
+priv fn Input.text(mut input: Input) -> str { std.text.from_utf8_lossy(input.bytes()) }
+
+priv fn Input.texts(mut input: Input) -> Vec<str> { [input.text() for _ in 0..input.number()] }
+
+/// Rust can hold a range that ends before it starts, and drops it. The engine's span cannot hold one.
+priv fn Input.span(mut input: Input) -> engine.Span {
+    let start = input.number()
+    let end = std.num.max(input.number(), start)
+    // The end is never before the start here, so nothing is skipped.
+    engine.Span.new(start, end) ?? input.span()
+}
+
+priv fn Input.spans(mut input: Input) -> Vec<engine.Span> { [input.span() for _ in 0..input.number()] }
+
+priv fn Input.offset(mut input: Input) -> Option<u64> {
+    let after = input.number()
+    if after == 0 { .None } else { .Some(after - 1) }
+}
+
+priv fn Input.named(mut input: Input) -> engine.code.Named {
+    let name = input.text()
+    engine.code.Named { name, span: input.span() }
+}
+
+priv fn Input.syntax(mut input: Input) -> engine.code.Syntax {
+    let syntax = engine.code.Syntax { comments: input.spans(), attributes: input.spans() }
+    for _ in 0..input.number() {
+        let name = input.text()
+        let span = input.span()
+        syntax.declarations.push(engine.code.SyntaxDeclaration { name, span, parent_start: input.offset() })
+    }
+    for _ in 0..input.number() {
+        let node = input.named()
+        syntax.tests.push(engine.code.NamedTest { node, derived: input.number() == 1 })
+    }
+    syntax.excluded = input.spans()
+    for _ in 0..input.number() { syntax.namespaces.push(input.named()) }
+    for _ in 0..input.number() {
+        let module = input.named()
+        syntax.modules.push(engine.code.NamedModule { module, file: input.text() })
+    }
+    syntax
+}
+
+/// The answer to each record of `input`: a kind, the length of its contents in four bytes, and the contents. Each
+/// answer ends with the byte 0xff, which no text holds.
+pub fn run(input: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < input.len() {
+        let kind = input[at]
+        let length = std.bytes.load_u32_le(input, at + 1).to_u64()
+        let record = Input { bytes: input[at + 5..at + 5 + length], at: 0 }
+        at += 5 + length
+        match kind {
+            's' => {
+                let contents = record.bytes()
+                let prefixes = record.texts()
+                scan_syntax(mut out, contents, prefixes, record.syntax())
+            }
+            'c' => captured(mut out, mut record)
+            'b' => {
+                let file = basic(mut record)
+                scanned(mut out, file.contents, file.scanned, file.work)
+            }
+            'e' => bodies(mut out, mut record)
+            _ => project(mut out, mut record)
+        }
+        out.push_byte(0xff)
+    }
+    out
+}
+
+priv fn text(mut out: std.bytes.Bytes, s: str) { out.push_str(" ${s.len()}[$s]") }
+
+priv fn spans(mut out: std.bytes.Bytes, name: str, all: [engine.Span]) {
+    out.push_str(name)
+    for each in all { out.push_str(" ${each.start()}..${each.end()}") }
+    out.push_str("\n")
+}
+
+priv fn named(mut out: std.bytes.Bytes, name: str, each: engine.code.Named) {
+    out.push_str("$name ${each.span.start()}..${each.span.end()}")
+    text(mut out, each.name)
+}
+
+priv fn found(mut out: std.bytes.Bytes, syntax: engine.code.Syntax) {
+    spans(mut out, "comments", syntax.comments)
+    spans(mut out, "attributes", syntax.attributes)
+    spans(mut out, "excluded", syntax.excluded)
+    for each in syntax.declarations {
+        out.push_str("declares ${each.span.start()}..${each.span.end()} ")
+        if each.parent_start is .Some(start) { out.push_str("in $start") } else { out.push_str("at the root") }
+        text(mut out, each.name)
+        out.push_str("\n")
+    }
+    for each in syntax.tests {
+        named(mut out, "tests", each.node)
+        out.push_str(" ${each.derived}\n")
+    }
+    for each in syntax.namespaces {
+        named(mut out, "suite", each)
+        out.push_str("\n")
+    }
+    for each in syntax.modules {
+        named(mut out, "module", each.module)
+        text(mut out, each.file)
+        out.push_str("\n")
+    }
+}
+
+priv fn owner(mut out: std.bytes.Bytes, each: engine.code.Owner) {
+    match each {
+        .Line(line) => out.push_str(" line $line")
+        .File => out.push_str(" -")
+        .Declaration(index) => out.push_str(" $index")
+    }
+}
+
+priv fn scanned(mut out: std.bytes.Bytes, contents: [u8], file: engine.code.ScannedFile, work: engine.WorkCounts) {
+    let kept = if file.contents is .Some(bytes) { if bytes.view_of().eq(contents) { "all" } else { "others" } } else { "none" }
+    out.push_str("scans ${work.code_scans} lines ${file.lines} keeps $kept")
+    if file.fallback is .Some(why) { text(mut out, why) }
+    out.push_str("\n")
+    for marker in file.markers {
+        out.push_str("marker ${marker.line}")
+        if marker.link is .Some(link) {
+            text(mut out, link.relation)
+            text(mut out, link.id)
+            out.push_str(" at ${link.id_start}")
+        }
+        owner(mut out, marker.owner)
+        let place = file.location(marker.owner)
+        out.push_str(" is ${place.line} to ${place.last_line ?? 0}")
+        if file.declaration(marker.owner) is .Some(held) { text(mut out, held.name) } else { text(mut out, "-") }
+        out.push_str("\n")
+    }
+    out.push_str("owners")
+    for line in 0..=file.lines + 1 { owner(mut out, file.owner(line)) }
+    out.push_str("\n")
+    let .Some(outline) = file.outline else { return }
+    for each in outline.declarations {
+        out.push_str("declaration ${each.first_line} to ${each.last_line}")
+        text(mut out, each.name)
+        out.push_str("\n")
+    }
+    for each in outline.tests {
+        out.push_str("test ${each.first_line} to ${each.last_line} ${each.occurrence} ${each.derived}")
+        text(mut out, each.suite)
+        text(mut out, each.name)
+        out.push_str("\n")
+    }
+    for each in outline.modules {
+        out.push_str("file ${each.line}")
+        text(mut out, each.name)
+        text(mut out, each.file)
+        out.push_str("\n")
+    }
+}
+
+priv fn scan_syntax(mut out: std.bytes.Bytes, contents: [u8], prefixes: [str], syntax: engine.code.Syntax) {
+    let work = engine.WorkCounts {}
+    let file = engine.code.ScannedFile.scan_syntax(contents, prefixes, syntax, mut work)
+    scanned(mut out, contents, file, work)
+}
+
+/// The nodes and captures of a grammar, as a host copies them.
+priv fn captured(mut out: std.bytes.Bytes, mut input: Input) {
+    let contents = input.bytes()
+    let prefixes = input.texts()
+    let names = input.texts()
+    let settings = [input.texts() for _ in 0..input.number()]
+    let nodes: Vec<engine.code.GrammarNode> = []
+    // How many of the next nodes are inside one that the walk does not go into.
+    let inside: u64 = 0
+    for _ in 0..input.number() {
+        let name = input.text()
+        let span = input.span()
+        let held = input.number()
+        if inside > 0 { inside -= 1; continue }
+        let kind = engine.code.NodeKind.of(name, span.of_bytes(contents) ?? [])
+        if kind is .Other { continue }
+        nodes.push(engine.code.GrammarNode { kind, span })
+        inside = held
+    }
+    let matches: Vec<engine.code.GrammarMatch> = []
+    for _ in 0..input.number() {
+        let each = engine.code.GrammarMatch { pattern: input.number(), captures: [] }
+        for _ in 0..input.number() {
+            let name = input.number()
+            let span = input.span()
+            each.captures.push(engine.code.GrammarCapture { name, span, parent_start: input.offset() })
+        }
+        matches.push(each)
+    }
+    let syntax = engine.code.syntax_of(contents, engine.code.GrammarQuery.new(names, settings), nodes, matches)
+    found(mut out, syntax)
+    scan_syntax(mut out, contents, prefixes, syntax)
+}
+
+priv struct Basic { contents: Vec<u8>, scanned: engine.code.ScannedFile, work: engine.WorkCounts }
+
+/// A file that a host scans without a grammar, or whose grammar failed for a reason.
+priv fn basic(mut input: Input) -> Basic {
+    let contents = input.bytes()
+    let prefixes = input.texts()
+    let work = engine.WorkCounts {}
+    let scanned = if input.number() == 0 { engine.code.ScannedFile.scan(contents, prefixes, mut work) }
+        else { engine.code.ScannedFile.fallback(contents, prefixes, input.text(), mut work) }
+    Basic { contents, scanned, work }
+}
+
+/// Tests whose nodes end before their bodies, the ends of bodies, and nodes that must start their line, as the
+/// captures of a query with one pattern for each.
+priv fn bodies(mut out: std.bytes.Bytes, mut input: Input) {
+    let contents = input.bytes()
+    let query = engine.code.GrammarQuery.new(["test.definition", "test.name", "test.open", "test.close", "test.excluded"], [[], ["line.start"]])
+    let matches: Vec<engine.code.GrammarMatch> = []
+    for span in input.spans() { matches.push(engine.code.GrammarMatch { pattern: 0, captures: [capture(0, span), capture(1, span), capture(2, span)] }) }
+    for span in input.spans() { matches.push(engine.code.GrammarMatch { pattern: 0, captures: [capture(3, span)] }) }
+    for span in input.spans() { matches.push(engine.code.GrammarMatch { pattern: 1, captures: [capture(4, span)] }) }
+    found(mut out, engine.code.syntax_of(contents, query, [], matches))
+}
+
+priv fn capture(name: u64, span: engine.Span) -> engine.code.GrammarCapture {
+    engine.code.GrammarCapture { name, span, parent_start: .None }
+}
+
+/// A project of code files, of which each has markers of the basic level, a schema and items.
+priv fn project(mut out: std.bytes.Bytes, mut input: Input) {
+    let files: Vec<engine.code.CodeFile> = []
+    for _ in 0..input.number() {
+        let path = input.text()
+        let pinned = input.number() == 1
+        let read = basic(mut input)
+        let language = engine.config.Language { name: "", include: [], prefixes: [], grammar: .None, tests: .None, keep_pins: false }
+        let key = engine.marker_key(engine.language_key(language, .None), engine.Digest.of_bytes(read.contents))
+        files.push(engine.code.CodeFile { path, key, scanned: read.scanned, pinned })
+    }
+    let count = files.len()
+    let fallbacks: Vec<engine.Diagnostic> = []
+    for _ in 0..input.number() {
+        let line = input.number()
+        fallbacks.push(engine.Diagnostic.error("c", "p", line, input.text()))
+    }
+    let schema: Option<engine.schema.Schema> = .None
+    if input.number() == 1 { schema = engine.schema.parse_schema(".mara/schema.toml", input.bytes()).0 }
+    let targets = engine.code.CodeTargets.new()
+    let ids: Vec<str> = []
+    let items = input.number()
+    for _ in 0..items {
+        let kind = input.text()
+        let held = input.texts()
+        // A document's label is the name in lower case.
+        targets.add(textnorm.label_name(kind), held)
+        for id in held { ids.push(id.clone()) }
+    }
+    let layer = engine.code.CodeLayer.new(files, [], fallbacks)
+    let links = engine.code.CodeLinks.new(layer, schema, targets, engine.Digest.of_bytes(""))
+    for file in layer.files() {
+        out.push_str("file ${file.fell_back()} ")
+        index(mut out, layer.file(file.path))
+        text(mut out, file.path)
+        out.push_str("\n")
+    }
+    index(mut out, layer.file("a/none"))
+    out.push_str("\n")
+    // `dev verify digest` compares the key of the links, which needs that of a snapshot.
+    out.push_str("key ${layer.key()}\n")
+    for each in layer.fallbacks { out.push_str("$each\n") }
+    for each in links.problems { out.push_str("$each\n") }
+    for link in links.links {
+        out.push_str("link ${link.file} ${link.marker} ${link.line}")
+        owner(mut out, link.owner)
+        text(mut out, link.relation)
+        out.push_str(" [${std.text.join(["$item" for item in link.items], ", ")}]\n")
+    }
+    for item in 0..=items {
+        out.push_str("incoming $item")
+        for at in links.incoming(item) { out.push_str(" ${layer.files()[links.links[at].file].path}:${links.links[at].line}") }
+        out.push_str("\n")
+    }
+    ids.push("NO-ID")
+    for id in ids {
+        text(mut out, id)
+        for place in links.naming(id) { out.push_str(" ${layer.files()[place.file].path}:${place.line}") }
+        out.push_str("\n")
+    }
+    for file in 0..=count { out.push_str("in $file ${links.in_file(file).len()}\n") }
+    let old = input.text()
+    try {
+        for edit in engine.code.rename(layer, old, input.text())? {
+            out.push_str("renames")
+            text(mut out, edit.path)
+            out.push_str(" ")
+            // In hexadecimal digits, since a file can hold bytes that are no UTF-8.
+            for byte in edit.contents { out.push_hex(byte.to_u64(), 2, .Lower) }
+            out.push_str("\n")
+        }
+    } catch { engine.code.RenameRefused { path } => out.push_str("refused $path\n") }
+}
+
+priv fn index(mut out: std.bytes.Bytes, at: Option<u64>) {
+    if at is .Some(found) { out.push_str("Some($found)") } else { out.push_str("None") }
+}

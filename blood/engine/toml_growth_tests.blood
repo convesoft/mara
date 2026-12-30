@@ -1,9 +1,7 @@
 namespace engine
 
 // How the work of reading the configuration, the schema and include patterns grows with what they declare and
-// with the problems in them, in steps of Blood's own machine. They depend only on the program and its input. Only
-// a test with a tape runs in that machine, and these draw nothing from it. Blood keeps no verdict of a test that
-// reads the count, so they stand apart from the pure tests.
+// with the problems in them, counted as in scaling_tests.blood.
 
 /// A file that goes on: `#` in `part` stands for the number of the part.
 priv struct GrowingFile { schema: bool, start: str, part: str, end: str }
@@ -44,36 +42,41 @@ priv fn GrowingFile.repeated(g: GrowingFile, count: u64) -> str {
     text
 }
 
-priv fn GrowingFile.reading(g: GrowingFile, count: u64) -> u64 {
+priv fn GrowingFile.reading(g: GrowingFile, count: u64, meter: growth.Meter) -> u64 {
     let text = g.repeated(count)
-    let start = std.perf.steps()
+    let start = meter.now()
     if g.schema { let _ = schema.parse_schema("s", text) } else { let _ = config.parse_config(text) }
-    std.perf.steps() - start
+    meter.now() - start
 }
 
 // Blood runs each test with the seeds 0 to 7, and each has a share of the files.
-// @mara verifies REQ-NEAR-LINEAR-SCALING
-test "project_files_growth_per_doubling" (seed: u64, mut t: std.Tape) {
-    let _ = t.pick(1)
+priv fn project_files(seed: u64, meter: growth.Meter) -> str {
     let slow = Vec.new<str>()
     let share = GROWING_FILES.len() / 8
     for i in 0..share {
         let growing = GROWING_FILES[(seed * share + i) % GROWING_FILES.len()]
-        let before = growing.reading(80)
-        assert before > 80
+        let before = growing.reading(80, meter)
+        assert meter.visited(before, 81)
         for count in [160u64, 320] {
-            let steps = growing.reading(count)
-            if steps * 10 > before * 23 { slow.push("`${growing.part}` $count times: $steps after $before") }
-            before = steps
+            let spent = growing.reading(count, meter)
+            if !meter.within(before, spent, 23) { slow.push("`${growing.part}` $count times: $spent after $before") }
+            before = spent
         }
     }
-    assert std.text.join(slow, ", ") == ""
+    std.text.join(slow, ", ")
 }
 
-// One path against a growing number of patterns, a growing path, and a pattern whose parts all stay open.
 // @mara verifies REQ-NEAR-LINEAR-SCALING
-test "patterns_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+test "project_files_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
+    assert project_files(seed, growth.steps()) == ""
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "project_files_bytes_growth_per_doubling" (seed: u64) { assert project_files(seed, growth.bytes()) == "" }
+
+// One path against a growing number of patterns, a growing path, and a pattern whose parts all stay open.
+priv fn patterns(seed: u64, meter: growth.Meter) {
     if seed >= 3 { return }
     let before: u64 = 0
     for count in [80u64, 160, 320] {
@@ -81,18 +84,25 @@ test "patterns_growth_per_doubling" (seed: u64, mut t: std.Tape) {
             else if seed == 1 { ["**/a/*.md"] }
             else { ["${"a/".repeat(count)}*.md"] }
         let path = if seed == 0 { "a/1000/b.md" } else { "${"a/".repeat(count)}b.md" }
-        let start = std.perf.steps()
+        let start = meter.now()
         let all = pattern.Patterns.new(patterns)
         assert all.matches(path)
-        let steps = std.perf.steps() - start
-        assert steps > count && (before == 0 || steps * 10 <= before * 23)
-        before = steps
+        let spent = meter.now() - start
+        assert meter.visited(spent, count + 1) && (count == 80 || meter.within(before, spent, 23))
+        before = spent
     }
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
-test "a_pattern_after_the_declaring_one_costs_nothing" (seed: u64, mut t: std.Tape) {
+test "patterns_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
+    patterns(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "patterns_bytes_growth_per_doubling" (seed: u64) { patterns(seed, growth.bytes()) }
+
+priv fn patterns_after(seed: u64, meter: growth.Meter) {
     if seed > 0 { return }
     let before: u64 = 0
     for count in [80u64, 640] {
@@ -101,10 +111,19 @@ test "a_pattern_after_the_declaring_one_costs_nothing" (seed: u64, mut t: std.Ta
             config.PathSetting { path: "${"**/".repeat(count)}x", line: 3 },
         ]
         let rules = config.Rules { programs, time_limit: .None, line: 1, entries: [] }
-        let start = std.perf.steps()
+        let start = meter.now()
         assert rules.declaring_line("a/b") == 2
-        let steps = std.perf.steps() - start
-        assert steps > 0 && (before == 0 || steps == before)
-        before = steps
+        let spent = meter.now() - start
+        assert meter.visited(spent, 1) && (count == 80 || spent == before)
+        before = spent
     }
 }
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "a_pattern_after_the_declaring_one_costs_nothing" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    patterns_after(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "a_pattern_after_the_declaring_one_costs_no_bytes" (seed: u64) { patterns_after(seed, growth.bytes()) }

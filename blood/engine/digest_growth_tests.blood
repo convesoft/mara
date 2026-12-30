@@ -1,31 +1,37 @@
 namespace engine
 
-// How the work of the keys grows with their parts, in steps of Blood's own machine, as in
-// scaling_tests.blood.
+// How the work of the keys grows with their parts, counted as in scaling_tests.blood.
 
-/// The steps to derive a key of each kind from `size` parts.
-priv fn keying(size: u64) -> u64 {
+/// The work to derive a key of each kind from `size` parts.
+priv fn keying(size: u64, meter: growth.Meter) -> u64 {
     let parts = ["${10000 + i}.md" for i in 0..size]
     let problems = [Diagnostic.error("code", path, 1, "message") for path in parts]
     let digests: Vec<Option<Digest>> = [.Some(Digest { bytes: [1; 32] }) for _ in 0..size]
     let inputs = [ScanInput { kind: .File, name: "program", path: path.clone(), value: "1" } for path in parts]
     let layer = Digest { bytes: [0; 32] }
-    let start = std.perf.steps()
+    let start = meter.now()
     let _ = read_key(layer, "get", parts, problems)
     let _ = validation_key(parts, digests, problems)
     let _ = scan_hash(inputs)
     let _ = ignore_patterns_key(parts)
-    std.perf.steps() - start
+    meter.now() - start
+}
+
+priv fn keys(seed: u64, meter: growth.Meter) {
+    if seed > 0 { return }
+    let before = keying(8, meter)
+    for size in [16u64, 32, 64, 128] {
+        let spent = keying(size, meter)
+        assert meter.visited(spent, size) && meter.within(before, spent, 23)
+        before = spent
+    }
 }
 
 // @mara verifies REQ-NEAR-LINEAR-SCALING
 test "keys_growth_per_doubling" (seed: u64, mut t: std.Tape) {
     let _ = t.pick(1)
-    if seed > 0 { return }
-    let before = keying(8)
-    for size in [16u64, 32, 64, 128] {
-        let steps = keying(size)
-        assert steps >= size && steps * 10 <= before * 23
-        before = steps
-    }
+    keys(seed, growth.steps())
 }
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "keys_bytes_growth_per_doubling" (seed: u64) { keys(seed, growth.bytes()) }

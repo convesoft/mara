@@ -1,29 +1,35 @@
 /// How the work of `each` grows where `engine.document` cannot show it, because that reads a lone CR as LF.
-/// In steps of Blood's own machine, as in ../engine/document/scaling_tests.blood.
+/// The work is what ../growth/growth.blood counts, as in ../engine/document/scaling_tests.blood.
 namespace cmark
 
-priv fn reading(text: str) -> u64 {
+priv fn reading(text: str, meter: growth.Meter) -> u64 {
     let events: u64 = 0
-    let start = std.perf.steps()
+    let start = meter.now()
     let _ = each(text) { move _ => events += 1 }
-    let steps = std.perf.steps() - start
-    assert events > 0 && steps >= text.len()
-    steps
+    let spent = meter.now() - start
+    assert events > 0 && meter.visited(spent, text.len())
+    spent
 }
 
-// @mara verifies REQ-NEAR-LINEAR-SCALING
-test "cmark_each_lone_cr_fences_growth_per_doubling" (seed: u64, mut t: std.Tape) {
-    // With a tape, Blood runs it on its machine, which counts steps.
-    let _ = t.pick(1)
+priv fn lone_cr_fences(seed: u64, meter: growth.Meter) {
     if seed > 0 { return }
     // A backtick after three makes none of these lines a fence.
     let line = "```x`a\r"
     let size: u64 = 32
-    let before = reading(line.repeat(size))
+    let before = reading(line.repeat(size), meter)
     for _ in 0..4 {
         size *= 2
-        let steps = reading(line.repeat(size))
-        assert steps * 10 <= before * 23
-        before = steps
+        let spent = reading(line.repeat(size), meter)
+        assert meter.within(before, spent, 23)
+        before = spent
     }
 }
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "cmark_each_lone_cr_fences_growth_per_doubling" (seed: u64, mut t: std.Tape) {
+    let _ = t.pick(1)
+    lone_cr_fences(seed, growth.steps())
+}
+
+// @mara verifies REQ-NEAR-LINEAR-SCALING
+test "cmark_each_lone_cr_fences_bytes_growth_per_doubling" (seed: u64) { lone_cr_fences(seed, growth.bytes()) }
