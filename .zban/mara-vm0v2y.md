@@ -16,7 +16,7 @@ Publish `0.4.1-rc.6` to npm under `next` with the [release workflow](../docs/dis
 
 ## Wall-time measurements on omahawk
 
-Measured on `omahawk` (`Linux`, CPUs 0-7 on L3 cache 0, 96 MiB `98304K`, `hyperfine 2.0.0`, `dev exec --exclusive`) against the `0.4.1-rc.6` candidate tree based on `main` commit `31e7eae8512d72d9f7d2228bf966fdad396f4532` (differs from the merged release commit only in `.zban/mara-vm0v2y.md`):
+Measured on `omahawk` (`Linux`, CPUs 0-7 on L3 cache 0, 96 MiB `98304K`, `hyperfine 2.0.0`, `dev exec --exclusive`) against the `0.4.1-rc.6` candidate commit `4123e8c26e59e760cff6d7695cb6f21e3310f368` (differs from the merged release commit only in `.zban/mara-vm0v2y.md`):
 
 - Command: `dev exec --exclusive mise x hyperfine@2.0.0 -- taskset -c 0-7 cargo test --release --package mara --test performance -- --ignored reference_budgets --nocapture`
 - Result: `ok. 1 passed; 0 failed` (15.86 s)
