@@ -269,6 +269,9 @@ test \"in a string\" { assert true }
 const RAW: str = r#"
 prop "in a raw string" { assert true }
 "#
+
+// @mara verifies REQ-LOGIN
+test "has ${x} brace" { assert true }
 "##;
 
 // @mara verifies REQ-TEST-DECLARATIONS
@@ -283,6 +286,7 @@ fn each_blood_test_is_one_row_with_its_markers() {
         test_at(path, 11, 14, "", "keeps its name"),
         test_at(path, 16, 18, "", escaped),
         test_at(path, 19, 19, "", "app.login.dotted"),
+        test_at(path, 30, 30, "", "has ${x} brace"),
     ];
     assert_eq!(found(&project), all);
     assert_eq!(execute(&project, "derived"), []);
@@ -291,6 +295,7 @@ fn each_blood_test_is_one_row_with_its_markers() {
         [
             at(path, 4, Some("signs in"), 3),
             at(path, 11, Some("keeps its name"), 10),
+            at(path, 30, Some("has ${x} brace"), 29),
         ]
     );
     assert_eq!(

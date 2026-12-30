@@ -27,7 +27,7 @@ import { checkout } from "./support.mjs";
  * The release of Blood whose `std` the lists below were read for. For another one, read
  * `std` again, first of all the new files and functions, before you change this.
  */
-const REVIEWED = "0.0.25";
+const REVIEWED = "0.0.28";
 /** Files of `std` that observe or change the host, some of them without `needs`. */
 const HOST = /^std\/(rt|sys|os|perf|sync|tasks|hot|ffi|sim|test|log)(\/|\.blood$)/;
 /** What the engine may use of the runtime, which only allocates, copies and frees memory. */
@@ -52,6 +52,7 @@ const SAME_ANSWER = new Set([
   "std.hash.hash_multi_chunk_keyed",
   "std.hash.mix_rows",
   "std.hash.subtree_cv",
+  "std.json_decode_body",
   "std.json_onepass_struct",
   "std.slice.sort_unstable",
 ]);

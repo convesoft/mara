@@ -1504,18 +1504,11 @@ fn a_blood_test_of_the_same_name_in_two_packages_proves_neither() {
     }
 }
 
-/// The test in `fixtures/results/blood/src/bare_tests.blood` with a body that Blood's grammar gives
-/// up on, reduced from `pkg/html/render_tests.blood` of Blood 0.0.24. It is not compiled here.
+/// The test in `fixtures/results/blood/src/bare_tests.blood` with a `where` clause, which Blood's
+/// 0.0.28 grammar accepts only in its `prop` rule, and no block. The grammar does not parse it as
+/// a `test_item`, while the report reader's scanner still finds the test. It is not compiled here.
 const MISSED: &str = r##"// The reader finds this test.
-test "has no namespace" {
-    let items: Vec<html.Html> = [html"<li>$x</li>" for x in ["a", "b&c"]]
-    assert html.strict"<ul>$items</ul>"?.as_str() == "<ul><li>a</li><li>b&amp;c</li></ul>"
-    let borrowed = render_borrowed_user(user)
-    let want_json = "<script type=\"application/json\">{\"name\":\"\\u003c/script\\u003e"
-    let inline = html.strict"<script>const u = ${html.json(user)};</script>"?
-    assert inline.as_str().contains("\\u003c/script\\u003e")
-    assert !inline.as_str().contains("<!--")
-}
+test "has no namespace" where true
 "##;
 
 /// Mara finds no test in a file that it does not index.
@@ -1536,6 +1529,86 @@ fn a_blood_case_that_could_be_a_test_in_a_file_that_is_not_indexed_proves_nothin
 #[test]
 fn a_blood_case_that_could_be_a_test_that_the_grammar_misses_proves_nothing() {
     proves_nothing_beside("**/*.blood", MISSED.to_owned());
+}
+
+// @mara verifies REQ-LEAN-TEST-RESULTS
+// @mara verifies REQ-LEAN-TEST-GATE
+// @mara verifies REQ-READ-TEST-REPORT
+#[test]
+fn a_blood_0_0_28_report_proves_passing_and_rejects_missing_skipped_and_failed() {
+    const APP: &str = "src/app_tests.blood";
+    let source = "\
+namespace app
+
+// @mara verifies REQ-PASS
+test \"passes\" { assert true }
+
+// @mara verifies REQ-BRACE
+test \"has ${x} brace\" { assert true }
+
+// @mara verifies REQ-FAIL
+test \"fails\" { assert false }
+
+// @mara verifies REQ-SKIP-EXCLUSION
+@skip(\"not on this host\")
+test \"skipped exclusion\" { assert true }
+
+// @mara verifies REQ-SKIP-RUNTIME
+test \"skipped runtime\" { std.test.skip(\"no server\") }
+
+// @mara verifies REQ-MISSING
+test \"missing from report\" { assert true }
+";
+    let project = linked(
+        "blood",
+        "**/*.blood",
+        &[(APP.to_owned(), source.to_owned())],
+    );
+    let case = |name: &str, stop: &str| {
+        json!({
+            "name": name, "path": APP, "cached": false, "refusal": "", "cases": 1,
+            "observation": {"stop": stop, "ran": 1, "budget_reached": false, "detail": ""},
+        })
+    };
+    let contents = json!({
+        "source": "Default", "search_seconds": 0, "listing": false,
+        "choices": [
+            case("app.passes", "Complete"),
+            case("app.has ${x} brace", "Complete"),
+            case("app.fails", "Failed"),
+            case("app.skipped runtime", "Skipped"),
+        ],
+        "exclusions": [{"name": "app.skipped exclusion", "why": "not on this host"}],
+        "refusals": [],
+        "picked": 4, "executed": 4, "cached": 0, "passed": 2, "failed": 1,
+        "skipped": 2, "refused": 0, "omitted": 0, "ok": false, "exit_code": 1,
+    });
+    let report = project.path().parent().unwrap().join("app-report.json");
+    fs::write(&report, contents.to_string()).unwrap();
+    let args = ["../app-report.json", "--reporter", "blood", "--source", APP];
+    let cases = read(&project, &args, "now");
+    assert_eq!(
+        states(&project, &cases),
+        [
+            "REQ-BRACE|src/app_tests.blood|7|has ${x} brace|app.has ${x} brace|pass",
+            "REQ-FAIL|src/app_tests.blood|10|fails|app.fails|fail",
+            "REQ-MISSING|src/app_tests.blood|20|missing from report||not_run",
+            "REQ-PASS|src/app_tests.blood|4|passes|app.passes|pass",
+            "REQ-SKIP-EXCLUSION|src/app_tests.blood|13|skipped exclusion|app.skipped exclusion|skipped",
+            "REQ-SKIP-RUNTIME|src/app_tests.blood|17|skipped runtime|app.skipped runtime|skipped",
+        ]
+    );
+    let supplied = supply(&project, &cases, "now", true);
+    for (id, outcome) in [
+        ("REQ-PASS", "passed"),
+        ("REQ-BRACE", "passed"),
+        ("REQ-FAIL", "failed"),
+        ("REQ-SKIP-EXCLUSION", "failed"),
+        ("REQ-SKIP-RUNTIME", "failed"),
+        ("REQ-MISSING", "failed"),
+    ] {
+        assert_eq!(gate(&project, id, &supplied).0, outcome, "{id}");
+    }
 }
 
 /// Holds that a passed case gives its pass to the one test that Mara finds, in `b`, only while the

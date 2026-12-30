@@ -38,8 +38,10 @@ const testProfile = {
 };
 
 /**
- * What `blood --json test --list` says of a source, in a new store. `cones` has a hash of all that
- * a test reaches, by the name of the test.
+ * What `blood --json test --list` says of a source, in a new store. `cones` maps each listed test
+ * name to its reaching-cone hash when Blood reports one (Blood 0.0.26+ leaves `cone` empty during
+ * plan-only `--list`, while `evaluated` still hashes the evaluated workspace and the test run still
+ * populates every choice's `cone`).
  */
 export function identityOf(listing) {
   if (listing.listing !== true || listing.ok !== true) {
@@ -87,7 +89,10 @@ export function reportFaults(report, identity) {
   for (const [name, cone] of Object.entries(identity.cones)) {
     const choice = reported.get(name);
     if (choice === undefined) problems.push(`no result: ${name}`);
-    else if (choice.cone !== cone) problems.push(`stale report: ${name} reached other source`);
+    else if (typeof choice.cone !== "string" || choice.cone === "")
+      problems.push(`stale report: ${name} has no cone`);
+    else if (cone !== "" && choice.cone !== cone)
+      problems.push(`stale report: ${name} reached other source`);
   }
   for (const { name, cached } of choices) {
     if (!Object.hasOwn(identity.cones, name)) problems.push(`stale report: no test ${name}`);

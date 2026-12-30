@@ -40,8 +40,8 @@ import { copyWorkspace, SANDBOX_SUITE } from "./blood-workspace.mjs";
 import { checkout } from "./support.mjs";
 
 /** The compiler that ADR-PORT-BASELINE names, and the commit of its release. */
-const PIN = "0.0.25";
-const UPSTREAM = "427981f4d5a53da52eaa1f70b75170bd23c2de46";
+const PIN = "0.0.28";
+const UPSTREAM = "c3b7430d145ebedb7248e0b92a86780d14c8c211";
 
 /** The tests of the engine's version line. */
 const VERSION_TESTS = ["engine/version_tests.blood"];
@@ -671,7 +671,7 @@ async function checkPackages(copy) {
   for (const [id, from, to] of [
     ["changed-hash", /hash: "blake3:./, 'hash: "blake3:_'],
     ["other-commit", `commit: "${UPSTREAM}"`, `commit: "${"0".repeat(40)}"`],
-    ["other-release", `refs/tags/v${PIN}`, "refs/tags/v0.0.24"],
+    ["other-release", `refs/tags/v${PIN}`, "refs/tags/v0.0.25"],
   ]) {
     const changed = graph.replace(from, to);
     if (changed === graph) throw new Error(`package.lock holds no ${from}`);

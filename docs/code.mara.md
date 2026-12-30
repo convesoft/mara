@@ -92,7 +92,7 @@ An operation reads code only when its result holds something from code.
 | Language | Version | Extensions | Comment prefixes |
 | --- | --- | --- | --- |
 | [`apex`](#apex-files) | 3.0.2 | `cls`, `trigger`, `apex` | `//`, `*` |
-| [`blood`](#blood-files) | 0.0.24 | `blood` | `//`, `///` |
+| [`blood`](#blood-files) | 0.0.28 | `blood` | `//`, `///` |
 | [`go`](#go-files) | 0.25.0 | `go` | `//` |
 | [`html`](#html-files) | 0.23.2 | `html` | `<!--` |
 | `javascript` | 0.25.0 | `js`, `mjs`, `cjs`, `jsx` | `//`, `*` |
@@ -145,7 +145,7 @@ public static void login(String name) {}
 
 ## Blood files
 
-`mara code add blood` indexes `**/*.blood` with the [grammar of Blood 0.0.24](#01MAT8H4B6EN04Y2RP8PXNRWZX). Put a marker in a `//` comment above a declaration or inside it:
+`mara code add blood` indexes `**/*.blood` with the [grammar of Blood 0.0.28](#01MAT8H4B6EN04Y2RP8PXNRWZX). Put a marker in a `//` comment above a declaration or inside it:
 
 ```rust
 // @mara implements REQ-LOGIN
@@ -593,9 +593,9 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 | Status | Accepted |
 | Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
 
-- **Decision** Use the tree-sitter grammar in `editors/tree-sitter` of [Blood](https://github.com/anomalyco/blood) at the tag v0.0.24, the release of December 2026. It parsed 6,236 of the 6,248 `.blood` files at that tag without a syntax error.
+- **Decision** Use the tree-sitter grammar in `editors/tree-sitter` of [Blood](https://github.com/anomalyco/blood) at the tag v0.0.28, the release of December 2026. It parsed 6,795 of the 6,800 `.blood` files at that tag without a syntax error.
 - **Decision** Build it with `scripts/build-grammar.sh blood`. The repository leaves out the generated parser, so the script generates it with the pinned tree-sitter CLI. Two builds from separate fetches gave the same bytes. Keep the module among the test fixtures. A catalog entry names it at a merged commit of `main`.
-- **Decision** Give the pin the version of the Blood release, `0.0.24`. Blood changes its syntax between releases, and a syntax error can hide a declaration near it. Compare the grammar again when Mara supports a later release.
+- **Decision** Give the pin the version of the Blood release, `0.0.28`. Blood changes its syntax between releases, and a syntax error can hide a declaration near it. Compare the grammar again when Mara supports a later release.
 - **Decision** Read a `///` line as a comment that can hold a marker, as at the basic level. A documentation comment of another form, such as `/-- … -/` in Lean 4, stays without markers.
 - **Decision** Name an implementation by its header, as `Show for User`, because it has no name of its own.
 - **Rejected** The mirror [tree-sitter-blood](https://github.com/anomalyco/tree-sitter-blood) at `5386830`, which holds the parser but matches v0.0.19. It failed on 7 of the 5,764 files of that release and on 22 of those of v0.0.24.
@@ -632,6 +632,6 @@ No operation other than `mara code add` and `mara code update` connects to anoth
 | Justifies | [REQ-CODE-MARKER-LINKS](#01M7BF6GPD85NN3TCFJE7RCKWB) |
 
 - **Decision** For the native [grammar loader](distribution.mara.md#01MAYKGQDFA1GVMKB94S6F60V5), pass the query steps, capture ranges and source bytes to a pure Blood matcher. Preserve the Rust binding's treatment of absent and repeated captures, quoted strings, properties and byte matches. Return a query error at the same stage as Rust.
-- **Decision** Use the compatible Unicode tables of Blood 0.0.25 and supply the missing break properties. Parse each expression once. Apply the nesting limit of 250 and the 10 MiB compiled size limit separately to each automaton the Rust library would build. Search the parsed expression without backtracking. The grammar's time and memory limits still apply.
+- **Decision** Use the compatible Unicode tables of Blood 0.0.28 and supply the missing break properties. Parse each expression once. Apply the nesting limit of 250 and the 10 MiB compiled size limit separately to each automaton the Rust library would build. Search the parsed expression without backtracking. The grammar's time and memory limits still apply.
 - **Why** A query can change which test or marker belongs to a declaration. In the trial, an extra class, capture or long expression could make Blood's regex package refuse a query that the pinned Rust binding accepted. Checking the syntax tree also lets us count the compiled size without allocating an oversized automaton.
 - **Rejected** Passing the expression directly to `pkg/regex` or raising a limit after a refusal. Both would let the choice of library change which queries run.

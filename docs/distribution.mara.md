@@ -453,7 +453,7 @@ On each native platform that [Packages](#packages) lists for a published version
 | Status | Accepted |
 
 - **Decision** Compare the port with Rust commit `c63a054709494004ba9bb2103f51ac964e3f06cd`. Track each subsequent Rust change through the commit under test. Keep the [published reference](#01MAYBZGPH9R19GWBBYAW04QP7) for `dev verify cli` too.
-- **Decision** Pin Blood 0.0.25. Move the compiler, the [grammar](code.mara.md#01MAT8H4B6EN04Y2RP8PXNRWZX) and the [report reader](results.mara.md#01MAT8N0R7FFFXJX81AAQNN79Q) together. Check the same sources and reports before accepting another release.
+- **Decision** Pin Blood 0.0.28. Move the compiler, the [grammar](code.mara.md#01MAT8H4B6EN04Y2RP8PXNRWZX) and the [report reader](results.mara.md#01MAT8N0R7FFFXJX81AAQNN79Q) together. Check the same sources and reports before accepting another release.
 - **Why** Blood can change syntax and reports between releases. A different parser can hide a test even when the compiler runs it.
 
 ---
@@ -483,7 +483,7 @@ On each native platform that [Packages](#packages) lists for a published version
 | ID | ADR-PORT-LIBRARIES |
 | Status | Accepted |
 
-- **Decision** Use `std.hash.Blake3` from Blood 0.0.25 for every BLAKE3 digest. The maintainer accepted this implementation after reading its [unaudited status](https://github.com/anomalyco/blood/blob/v0.0.25/std/hash.blood#L1-L2). This exception applies only to BLAKE3.
+- **Decision** Use `std.hash.Blake3` from Blood 0.0.28 for every BLAKE3 digest. The maintainer accepted this implementation after reading its [unaudited status](https://github.com/anomalyco/blood/blob/v0.0.28/std/hash.blood#L1-L2). This exception applies only to BLAKE3.
 - **Decision** Preserve every digest input, byte, length, spelling and comparison. Verify the checksum of each grammar and query before using the bytes. A failed verification must leave the project and cache unchanged. Check official vectors, the Rust results, real pins and refusals on every target.
 - **Decision** Call an audited C implementation of TLS through FFI. Record the library versions and code the audits cover. Check certificate and host identity. Keep the existing download limits and refusal behavior.
 - **Rejected** Blood's TLS implementation. The maintainer's approval did not extend to it. Passing test vectors establishes compatibility only.
@@ -590,7 +590,7 @@ On each native platform that [Packages](#packages) lists for a published version
 | ID | ADR-PORT-GRAPH |
 | Status | Accepted |
 
-- **Decision** Use the [pinned graph package](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/graph) for relation cycles and recursive rule plans. Give just the nodes in the graph consecutive numbers after checking the width. Compute strongly connected components without recursion.
+- **Decision** Use the [pinned graph package](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/graph) for relation cycles and recursive rule plans. Give just the nodes in the graph consecutive numbers after checking the width. Compute strongly connected components without recursion.
 - **Decision** Count the original nodes and edges. Visit the edges again in input order to report the same items and lines, regardless of component numbers.
 - **Rejected** Sorting by component number. Changing only node numbers changed the numbering of 2,830 of 3,010 trial graphs. Using the original order kept the answers identical in native code and WebAssembly.
 
@@ -697,7 +697,7 @@ On each native platform that [Packages](#packages) lists for a published version
 - **Decision** Keep ownership of resources in a supervisor while a request works on private data. Confirm completion before publishing a result. Keep fallible work outside locks shared with other requests. Reap children and close descriptors after success, cancellation, timeout or failure.
 - **Decision** Open no file and start no process in a step. A trap runs no `defer`, so what a step opened would stay open until the process ends. The supervisor opens it and passes its bytes to the step.
 - **Decision** Treat a callback as failed until it marks its answer complete. A zero value returned across a foreign call can also mean the callback trapped.
-- **Decision** Build the program as a Blood static library below a small C `main`, [as the workspace does](#01MAYTN4TGFE3ZKBQ253D0108J). Run fallible work in an exported step that Blood calls through C. Blood 0.0.25 contains a trap only in an exported call of a library. In the trial, an executable that called its own export did not link or ended at the first trap.
+- **Decision** Build the program as a Blood static library below a small C `main`, [as the workspace does](#01MAYTN4TGFE3ZKBQ253D0108J). Run fallible work in an exported step that Blood calls through C. Blood 0.0.28 contains a trap only in an exported call of a library. In the trial, an executable that called its own export did not link or ended at the first trap.
 - **Accepted limit** A failed step can lose the heap that it held. A step that held 1,000 strings of 100 bytes lost 169 KB each time. A trap is a defect of Mara, so the servers do not restart after a number of failures. A broken contract also prints a line that starts with `blood blame:` on standard error. Exhausting the stack ends the process, as it does in Rust. The depth limits of each parser keep input from reaching it.
 - **Rejected** Catching a trap only at the outermost export. A trapped owner left a mutex unusable. A read callback that stopped early let a partial parse look complete.
 
@@ -778,4 +778,4 @@ On each native platform that [Packages](#packages) lists for a published version
 - **Decision** Use `dev blood build` for `target/blood/debug/mara` with [test hooks](#01MAYP88FPTNYVCFZZHSN44D4Z) and `dev blood release` for `target/blood/release/mara` without them. Keep `dev build` and the installed executable on Rust. Run `dev blood check` and `dev blood test` for the workspace. Exercise the compiler pin, version, stores and entry points with `dev verify blood`.
 - **Decision** Both commands run `scripts/blood program`. It builds the namespace `mara.debug` or `mara.release` as a static library with a generated header and links it with Clang below `blood/mara/host.c`, so that [a failed request ends alone](#01MAYRBG1H2WQ4ZBJ13R8H1R9V). The C program passes the arguments byte for byte. A trap outside a request ends the program with status 101 and its reason.
 - **Decision** At build time, `scripts/blood` uses Node.js to generate `blood/mara/resources.blood` from the guide, catalog, reporter profiles, grammar queries and project templates that Rust ships. Take the template order from the Rust writer. Rebuild a missing or stale file and stop on incomplete input. Run `dev verify blood` to check the bytes, order and guide rendering, including [legacy projects](migration.mara.md#01MAZ0CWMY8XPPYNPQ1QR0NDFP). Checks that edit a workspace copy its source inputs and generate the files again in the copy.
-- **Rejected** Sharing a store across worktrees. Blood 0.0.25 can warn and then evaluate the file from the first checkout. Two branches with different sources can appear to pass the same test.
+- **Rejected** Sharing a store across worktrees. At v0.0.25, Blood can warn and then evaluate the file from the first checkout. Two branches with different sources can appear to pass the same test.

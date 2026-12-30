@@ -14,16 +14,18 @@ export const repository = path.resolve(import.meta.dirname, "../../..");
 export const MARKED = "engine.returns two";
 export const CONTRACT = "mara-engine\tvalue::returns_two";
 
-const prints = (command: string, start: string) => {
-  const { status, stdout } = spawnSync(command, ["--version"], { encoding: "utf8" });
+const prints = (command: string, start: string, env: NodeJS.ProcessEnv = process.env) => {
+  const { status, stdout } = spawnSync(command, ["--version"], { encoding: "utf8", env });
   return status === 0 && stdout.startsWith(start);
 };
 // Neither is a dependency of the Rust build, so a machine without them skips these tests.
-export const isInstalled = prints("blood", "blood 0.0.25 ") && prints("mara", "mara ");
+export const isInstalled =
+  prints("blood", "blood 0.0.28 ", { ...process.env, BLOOD_TOOLCHAIN: "0.0.28" }) &&
+  prints("mara", "mara ");
 
 export const sources: Record<string, string> = {
   ".gitignore": "/target/\n",
-  "blood/workspace.blood": 'Workspace { members: ["engine", "app", "abi"], toolchain: "0.0.25" }\n',
+  "blood/workspace.blood": 'Workspace { members: ["engine", "app", "abi"], toolchain: "0.0.28" }\n',
   "blood/engine/package.blood": 'Package { name: "engine", caps: [] }\n',
   "blood/engine/value.blood": "namespace engine\n\npub fn value() -> u64 { 2 }\n",
   "blood/engine/value_tests.blood":
@@ -169,6 +171,7 @@ export class Project {
     const { stdout } = spawnSync("blood", ["--db", store, "--json", ...args], {
       cwd: path.join(this.directory, "blood"),
       encoding: "utf8",
+      env: { ...this.environment, BLOOD_TOOLCHAIN: "0.0.28" },
     });
     return JSON.parse(stdout);
   }
