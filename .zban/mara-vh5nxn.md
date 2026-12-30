@@ -1,10 +1,13 @@
 ---
-title: Decide how Mara reports a directory entry whose type it cannot determine
+title: Report a directory entry of unknown type in Blood
 status: todo
 type: bug
 tags:
-  - maintainer
   - slop-audit
+  - blood
+parent: mara-2h3wx1
+blocked_by:
+  - mara-4tzzhg
 discovered_from: mara-kxayvj
 created_at: 2026-12-26T09:32:34Z
 ---
@@ -44,4 +47,10 @@ Documents `**/*.mara.md`, code `src/*` and `src/*/README.mara.md`, and an entry 
 
 Recommendation: option 1, with a sentence in `docs/engine.mara.md` that names an entry of unknown type. It is the only option that never lets an edit miss code, and the case that it refuses needs a failing lookup and unusual patterns.
 
-- [ ] The maintainer chooses an option.
+- [x] The maintainer chooses an option.
+
+## Decision of 2026-12-29
+
+The maintainer approved the recommended option for the Blood version alone. Rust stays unchanged. ADR-PORT-APPROVED-DIFFERENCES records it. It is built with mara-4tzzhg. docs/engine.mara.md names such an entry then.
+
+- [ ] Build it in Blood, with a controlled failure of the lookup as the test.

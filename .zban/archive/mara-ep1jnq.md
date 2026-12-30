@@ -1,12 +1,13 @@
 ---
 title: Decide whether the page text behind the cleanup's fixes becomes requirements
-status: todo
+status: done
 type: task
 tags:
   - slop-audit
   - maintainer
 discovered_from: mara-v4r24b
 created_at: 2026-12-26T22:19:06Z
+closed_at: 2026-12-29T13:41:26Z
 ---
 
 **Question for the maintainer:** should these sentences of `docs/` become requirements? The fixes below rest on page text and on no Mara item, so their tests carry no `@mara verifies` marker, and Mara cannot show that the behavior is tested.
@@ -40,5 +41,9 @@ Only the sentences on release and data safety: those of #432, and the one of `do
 
 Checked: each quotation was compared with its page at `40e41cec`.
 
-- [ ] Get the maintainer's decision
-- [ ] File an issue for each requirement to write, with the marker on its test
+- [x] Get the maintainer's decision
+- [x] File an issue for each requirement to write, with the marker on its test
+
+## Decision of 2026-12-29
+
+The maintainer followed the recommendation. One new issue, discovered from this one, holds the sentences on release and data safety. The others stay page text.

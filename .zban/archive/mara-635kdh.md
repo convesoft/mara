@@ -1,12 +1,13 @@
 ---
 title: Decide what project convert does with a .gitignore that is no regular file
-status: todo
+status: cancelled
 type: task
 tags:
   - maintainer
   - slop-audit
 discovered_from: mara-3k07ma
 created_at: 2026-12-26T08:44:38Z
+closed_at: 2026-12-29T13:41:08Z
 ---
 
 **Question.** What should `mara project convert` do in a directory whose `.gitignore` is a symbolic link or another entry that is no regular file?
@@ -36,3 +37,7 @@ A FIFO or a device needs a refusal under each option, because opening one can bl
 
 - [ ] Choose an option and state it under "Conversion mapping".
 - [ ] Change `crates/mara/src/convert/discover.rs` and add a test for each layout.
+
+## Reasons for Cancelling
+
+The maintainer decided on 2026-12-29 to change nothing. The converter stays only in Rust, and defects of Rust are not fixed. Accepted risk: the conversion can rewrite a document that a linked .gitignore ignores.

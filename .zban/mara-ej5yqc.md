@@ -1,10 +1,11 @@
 ---
-title: Decide what mara does when it cannot write its output
+title: Fail in Blood when the output cannot be written
 status: todo
 type: task
 tags:
-  - maintainer
   - slop-audit
+  - blood
+parent: mara-2h3wx1
 discovered_from: mara-zz9pa8
 created_at: 2026-12-26T08:00:52Z
 ---
@@ -23,5 +24,9 @@ created_at: 2026-12-26T08:00:52Z
 
 **Recommendation.** Option 1. One consequence needs a sentence on the operations page: an edit such as `item create` is already on disk when its output fails, so status 1 does not mean that nothing changed.
 
-- [ ] Choose an option.
-- [ ] State it in an accepted item or on the operations page. For option 1 or 2, change `print` and its callers in `run`, and test both `/dev/full` and a closed pipe.
+- [x] Choose an option.
+- [ ] Build option 1 in Blood, state it in docs/hosts.mara.md and test `/dev/full` and a closed pipe.
+
+## Decision of 2026-12-29
+
+The maintainer approved the recommended option for the Blood version alone. Rust stays unchanged. ADR-PORT-APPROVED-DIFFERENCES records it. Test /dev/full and a closed pipe. docs/hosts.mara.md says then that an edit may already be on disk.

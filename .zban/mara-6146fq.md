@@ -2,9 +2,11 @@
 title: Decide whether rule cleanups may change what query report prints
 status: todo
 type: task
+priority: deferred
 tags:
   - slop-audit
   - maintainer
+  - deferred
 discovered_from: mara-6cnr67
 created_at: 2026-12-25T18:25:04Z
 ---
@@ -86,3 +88,7 @@ The lead of the cleanup gave the maintainer this answer about the edits on `refa
 - Proofs of `query report` get other wildcard and line numbers.
 - `base.wanted` holds fewer rows.
 - A project that copied the rules and wrote its own rule on `kept_step`, `stated`, `path_match` with two columns, `has_summary`, `has_verification` or `risk_has_accepter` stops compiling once it takes the new rules.
+
+## Decision of 2026-12-29
+
+The maintainer kept these findings postponed until the Blood port is complete. No rule file changes before that.
